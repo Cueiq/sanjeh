@@ -188,7 +188,11 @@ pub fn hearing(tokens: &[String], is_name: impl Fn(usize) -> bool, heard: &Heard
     let model_words = |heard: &[HeardWord]| -> Vec<(String, Option<f64>)> {
         heard
             .iter()
-            .flat_map(|h| normal(&h.word).into_iter().map(move |w| (w, h.p)))
+            .flat_map(|h| {
+                let expanded = super::numbers::expand_numbers(&h.word);
+
+                normal(&expanded).into_iter().map(move |w| (w, h.p))
+            })
             .collect()
     };
     let tiny = model_words(&heard.tiny);
@@ -320,14 +324,13 @@ mod tests {
     }
     #[test]
     fn punctuation_and_apostrophes_at_a_words_edge_are_not_heard_as_misses() {
-        // The line's words as the measure cuts them (no apostrophe at an
-        // edge); Whisper writes `him.`, `'til`, `goin'`, `'em` and `'go'`.
         let text = "Tell him. Wait 'til tomorrow. I'm goin' home. Get 'em! He said 'go'.";
         let line: Vec<String> = crate::connected::line_words(text)
             .into_iter()
             .map(|at| text[at].to_string())
             .collect();
         let said = heard(text);
+
         let h = hearing(
             &line,
             |_| false,
@@ -339,5 +342,23 @@ mod tests {
         );
         assert_eq!((h.miss_tiny, h.miss_base, h.miss_small), (0.0, 0.0, 0.0));
         assert_eq!(normal("don't"), vec!["don't"]);
+    }
+
+    #[test]
+    fn heard_digits_match_spelled_out_numbers() {
+        let line = toks("Batman six hundred eight.");
+        let h = hearing(
+            &line,
+            |_| false,
+            &Heard {
+                tiny: heard("Batman 608"),
+                base: heard("Batman 608"),
+                small: heard("Batman 608"),
+            },
+        );
+
+        assert_eq!(h.miss_tiny, 0.0);
+        assert_eq!(h.miss_base, 0.0);
+        assert_eq!(h.miss_small, 0.0);
     }
 }
