@@ -332,8 +332,17 @@ pub fn facts(input: &LineInput) -> Facts {
         .collect();
     let known_names: Vec<String> = input.names.iter().map(|n| n.to_lowercase()).collect();
 
-    // A name: a word with a capital where no sentence starts, a word known
-    // as a name in the episode, or a word nothing knows.
+    // Whether each word starts a sentence.
+    let sentence_start: Vec<bool> = ranges
+        .iter()
+        .map(|r| {
+            let before = spoken_text[..r.start].trim_end();
+            before.chars().last().is_none_or(|c| ".?!-\"“…".contains(c))
+        })
+        .collect();
+
+    // A capitalized word is a name unless it starts a sentence and is
+    // known as an ordinary word.
     let capital: Vec<bool> = ranges
         .iter()
         .enumerate()
@@ -341,19 +350,17 @@ pub fn facts(input: &LineInput) -> Facts {
             let word = &spoken_text[r.clone()];
             let lower = &tokens[at];
 
-            let before = spoken_text[..r.start].trim_end();
-            let sentence_start = before.chars().last().is_none_or(|c| ".?!-\"“…".contains(c));
-
             word.starts_with(char::is_uppercase)
                 && !matches!(word, "I" | "I'm" | "I'll" | "I've" | "I'd" | "OK")
-                && (!sentence_start || (word_level(lower).is_none() && !known(lower, accent)))
+                && (!sentence_start[at] || (word_level(lower).is_none() && !known(lower, accent)))
         })
         .collect();
     let said_wrong: Vec<String> = tokens
         .iter()
         .enumerate()
         .filter(|(at, t)| {
-            !capital[*at]
+            (!capital[*at] || sentence_start[*at])
+                && !known_names.contains(*t)
                 && !known(t, accent)
                 && word_level(t).is_none()
                 && !in_subtlex(t)
