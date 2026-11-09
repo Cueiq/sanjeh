@@ -212,6 +212,27 @@ fn speech_duration_uses_word_timings_when_available() {
 }
 
 #[test]
+fn speech_duration_ignores_words_outside_the_line() {
+    let mut input = line("I can do it.", 5000);
+
+    input.heard = Some(Heard {
+        small: vec![
+            heard_word("yesterday", Some(100), Some(500)),
+            heard_word("I", Some(1000), Some(1200)),
+            heard_word("can", Some(1200), Some(1600)),
+            heard_word("do", Some(1600), Some(2000)),
+            heard_word("it", Some(2200), Some(2500)),
+            heard_word("tomorrow", Some(3000), Some(3500)),
+        ],
+        ..Heard::default()
+    });
+
+    let f = facts(&input);
+
+    assert_eq!(f.duration_ms, 1500);
+}
+
+#[test]
 fn speech_duration_falls_back_to_subtitle_duration() {
     let mut input = line("I can do it.", 5000);
 

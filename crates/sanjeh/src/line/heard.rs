@@ -131,26 +131,32 @@ fn close(a: &str, b: &str) -> bool {
     prev[b.len()] <= 1
 }
 
-/// For each target word, whether the hypothesis has it in its place (word
-/// edit distance). Words heard before or after the line — a neighbour's,
-/// caught in a clip's margin — cost nothing.
-pub fn heard_which(target: &[String], heard: &[String]) -> Vec<bool> {
+/// For each target word, the index of the matching hypothesis word, if any.
+/// Words heard before or after the line cost nothing.
+pub fn heard_indices(target: &[String], heard: &[String]) -> Vec<Option<usize>> {
     let (n, m) = (target.len(), heard.len());
     let mut d = vec![vec![0usize; m + 1]; n + 1];
+
     for (i, row) in d.iter_mut().enumerate() {
         row[0] = i;
     }
+
     let cost = |i: usize, j: usize| usize::from(!close(&target[i - 1], &heard[j - 1]));
+
     for i in 1..=n {
         for j in 1..=m {
             d[i][j] = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + cost(i, j));
         }
     }
+
     let mut j = (0..=m).min_by_key(|&j| d[n][j]).unwrap_or(0);
-    let (mut i, mut got) = (n, vec![false; n]);
+    let (mut i, mut matched) = (n, vec![None; n]);
+
     while i > 0 && j > 0 {
         if d[i][j] == d[i - 1][j - 1] + cost(i, j) {
-            got[i - 1] = cost(i, j) == 0;
+            if cost(i, j) == 0 {
+                matched[i - 1] = Some(j - 1);
+            }
             i -= 1;
             j -= 1;
         } else if d[i][j] == d[i - 1][j] + 1 {
@@ -159,7 +165,16 @@ pub fn heard_which(target: &[String], heard: &[String]) -> Vec<bool> {
             j -= 1;
         }
     }
-    got
+
+    matched
+}
+
+/// For each target word, whether the hypothesis has it in its place.
+pub fn heard_which(target: &[String], heard: &[String]) -> Vec<bool> {
+    heard_indices(target, heard)
+        .into_iter()
+        .map(|index| index.is_some())
+        .collect()
 }
 
 /// The line's words with the three ears. `tokens` are the line's own words;

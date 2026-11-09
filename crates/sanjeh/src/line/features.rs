@@ -8,7 +8,7 @@ use crate::connected::{connected_speech, line_words, melts};
 use crate::levels::{Level, word_level};
 use crate::{Pronounced, pronounce, readings};
 
-use super::heard::{Heard, Hearing, WordKind, hearing};
+use super::heard::{Heard, Hearing, WordKind, heard_indices, hearing, normal};
 use super::{Entry, LineInput, Reason, Skill, WhyNot};
 
 /// A line's features by name, the numbers a model weighs. Their names are
@@ -250,7 +250,7 @@ fn w_readings(word: &str) -> Vec<String> {
     out
 }
 
-/// Returns the speech duration from word timings, when available.
+/// Returns the speech duration from matched word timings, when available.
 fn heard_duration_ms(heard: &Heard, hearing: &Hearing, duration_ms: u32) -> Option<u32> {
     let total = hearing
         .words
@@ -273,11 +273,33 @@ fn heard_duration_ms(heard: &Heard, hearing: &Hearing, duration_ms: u32) -> Opti
         return None;
     }
 
-    let words = &heard.small;
+    // Keep the original heard-word index when expanding and normalizing words.
+    let mut small_words = Vec::new();
+    let mut original_indices = Vec::new();
 
-    let (Some(first), Some(last)) = (words.first(), words.last()) else {
+    for (heard_at, heard_word) in heard.small.iter().enumerate() {
+        let expanded = super::numbers::expand_numbers(&heard_word.word);
+
+        for word in normal(&expanded) {
+            small_words.push(word);
+            original_indices.push(heard_at);
+        }
+    }
+
+    let target_words: Vec<String> = hearing.words.iter().map(|word| word.word.clone()).collect();
+
+    let matched_indices: Vec<usize> = heard_indices(&target_words, &small_words)
+        .into_iter()
+        .flatten()
+        .map(|small_at| original_indices[small_at])
+        .collect();
+
+    let (Some(&first_at), Some(&last_at)) = (matched_indices.first(), matched_indices.last()) else {
         return None;
     };
+
+    let first = &heard.small[first_at];
+    let last = &heard.small[last_at];
 
     let (Some(start_ms), Some(end_ms)) = (first.start_ms, last.end_ms) else {
         return None;
