@@ -34,6 +34,23 @@ fn words_said_wrong_on_purpose_have_no_answer_to_hold_to() {
 }
 
 #[test]
+fn a_word_said_wrong_at_sentence_start_is_not_a_name() {
+    let f = facts(&line("Pwease, come here now.", 2500));
+
+    assert_eq!(f.said_wrong, vec!["pwease".to_string()]);
+
+    assert!(
+        !f.names.iter().any(|word| word == "pwease"),
+        "pwease should not be treated as a name: {:?}",
+        f.names
+    );
+
+    assert!(f.why_not(Skill::Ear).contains(&WhyNot::SaidWrong {
+        words: vec!["pwease".to_string()]
+    }));
+}
+
+#[test]
 fn a_real_slang_word_in_subtlex_is_not_said_wrong() {
     let f = facts(&line("That was a wanky idea.", 3000));
 
