@@ -31,6 +31,7 @@ use crate::levels::Level;
 
 /// A line to measure.
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(try_from = "RawLineInput")]
 pub struct LineInput {
     /// What is said, as the subtitle writes it, without its markup or the
     /// notes for the deaf (*(CHUCKLES)*, *STUART:*). A sentence that runs
@@ -59,6 +60,43 @@ pub struct LineInput {
     /// a sentence here is still a name.
     #[serde(default)]
     pub names: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct RawLineInput {
+    text: String,
+    duration_ms: u32,
+    #[serde(default = "american")]
+    accent: Accent,
+    #[serde(default)]
+    language: Option<String>,
+    #[serde(default = "one")]
+    voices: u8,
+    #[serde(default)]
+    heard: Option<Heard>,
+    #[serde(default)]
+    entries: Vec<Entry>,
+    #[serde(default)]
+    names: Vec<String>,
+}
+
+impl TryFrom<RawLineInput> for LineInput {
+    type Error = String;
+
+    fn try_from(input: RawLineInput) -> Result<Self, Self::Error> {
+        validate_language(input.language.as_deref())?;
+
+        Ok(Self {
+            text: input.text,
+            duration_ms: input.duration_ms,
+            accent: input.accent,
+            language: input.language,
+            voices: input.voices,
+            heard: input.heard,
+            entries: input.entries,
+            names: input.names,
+        })
+    }
 }
 
 fn american() -> Accent {

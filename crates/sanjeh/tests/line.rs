@@ -486,3 +486,37 @@ fn supported_language_variants_are_accepted() {
     assert!(validate_language(Some("fa-IR")).is_ok());
     assert!(validate_language(None).is_ok());
 }
+
+#[test]
+fn line_input_rejects_unsupported_language() {
+    let json = r#"{
+        "text": "Hello there.",
+        "duration_ms": 1000,
+        "language": "es"
+    }"#;
+
+    let error = serde_json::from_str::<sanjeh::line::LineInput>(json).unwrap_err();
+
+    assert!(error.to_string().contains("unsupported language"));
+}
+
+#[test]
+fn line_input_accepts_supported_language_tag() {
+    let json = r#"{
+        "text": "Hello there.",
+        "duration_ms": 1000,
+        "language": "fa-IR"
+    }"#;
+
+    assert!(serde_json::from_str::<sanjeh::line::LineInput>(json).is_ok());
+}
+
+#[test]
+fn line_input_accepts_missing_language() {
+    let json = r#"{
+        "text": "Hello there.",
+        "duration_ms": 1000
+    }"#;
+
+    assert!(serde_json::from_str::<sanjeh::line::LineInput>(json).is_ok());
+}
