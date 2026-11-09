@@ -84,23 +84,39 @@ fn is_sound_annotation(annotation: &str) -> bool {
 
     matches!(
         normalized.as_str(),
-        "music"
-            | "♪"
+        "♪" | "music"
+            | "music playing"
             | "laugh"
             | "laughs"
             | "laughing"
             | "laughter"
+            | "chuckle"
+            | "chuckles"
+            | "chuckles softly"
+            | "chuckling"
             | "sigh"
             | "sighs"
+            | "gasp"
             | "gasps"
             | "gasping"
-            | "crying"
+            | "cry"
             | "cries"
+            | "crying"
+            | "sob"
+            | "sobs"
             | "sobbing"
             | "applause"
             | "silence"
             | "inaudible"
             | "indistinct"
+            | "cough"
+            | "coughs"
+            | "coughing"
+            | "groan"
+            | "groans"
+            | "scream"
+            | "screams"
+            | "screaming"
             | "door slams"
             | "phone ringing"
     )
@@ -149,26 +165,36 @@ fn is_speaker_label(label: &str) -> bool {
 fn strip_dialogue_dashes(text: &str) -> (String, usize) {
     let mut ranges = Vec::new();
     let mut markers = 0;
+    let mut segment_start = 0;
+    let mut line_start = 0;
+
+    let cue_starts_with_dash = text
+        .trim_start()
+        .chars()
+        .next()
+        .is_some_and(|ch| matches!(ch, '-' | '–' | '—'));
 
     for (index, ch) in text.char_indices() {
+        if matches!(ch, '\n' | '\r') {
+            segment_start = index + ch.len_utf8();
+            line_start = segment_start;
+            continue;
+        }
+
+        if matches!(ch, '.' | '?' | '!') {
+            segment_start = index + ch.len_utf8();
+            continue;
+        }
+
         if !matches!(ch, '-' | '–' | '—') {
             continue;
         }
 
-        let line_start = text[..index].rfind('\n').map_or(0, |position| position + 1);
-
         let line_prefix = &text[line_start..index];
+        let sentence_prefix = &text[segment_start..index];
 
-        // A dialogue dash must appear at the beginning of a line.
-        if !line_prefix.trim().is_empty() {
-            continue;
-        }
-
-        let end = index + ch.len_utf8();
-        let next = text[end..].chars().next();
-
-        if next.is_none_or(char::is_whitespace) {
-            ranges.push((index, end));
+        if line_prefix.trim().is_empty() || (cue_starts_with_dash && sentence_prefix.trim().is_empty()) {
+            ranges.push((index, index + ch.len_utf8()));
             markers += 1;
         }
     }
@@ -268,5 +294,66 @@ mod tests {
 
         assert_eq!(prepared.text, "I was - you know - tired.");
         assert_eq!(prepared.voices, 1);
+    }
+
+    #[test]
+    fn counts_dialogue_dashes_on_the_same_line() {
+        let prepared = prepare_cue("- What? - Nothing.");
+
+        assert_eq!(prepared.text, "What? Nothing.");
+        assert_eq!(prepared.voices, 2);
+    }
+
+    #[test]
+    fn counts_dialogue_dashes_without_spaces() {
+        let prepared = prepare_cue("-What?\n-Nothing.");
+
+        assert_eq!(prepared.text, "What? Nothing.");
+        assert_eq!(prepared.voices, 2);
+    }
+
+    #[test]
+    fn counts_dialogue_dashes_after_sentence_end_without_spaces() {
+        let prepared = prepare_cue("-Run! -Wait!");
+
+        assert_eq!(prepared.text, "Run! Wait!");
+        assert_eq!(prepared.voices, 2);
+    }
+
+    #[test]
+    fn strips_common_parenthesized_sound_annotations() {
+        let prepared = prepare_cue("(MUSIC PLAYING) (chuckles softly) Hi.");
+
+        assert_eq!(prepared.text, "Hi.");
+        assert_eq!(prepared.voices, 1);
+    }
+
+    #[test]
+    fn preserves_ordinary_parentheses_starting_with_door_or_phone() {
+        let prepared = prepare_cue("(phone number) and (door number).");
+
+        assert_eq!(prepared.text, "(phone number) and (door number).");
+    }
+
+    #[test]
+    fn strips_parenthesized_music_symbol() {
+        let prepared = prepare_cue("(♪) Hello.");
+
+        assert_eq!(prepared.text, "Hello.");
+    }
+
+    #[test]
+    fn preserves_sentence_dash_in_non_dialogue_cue() {
+        let prepared = prepare_cue("Hello. - I forgot something.");
+
+        assert_eq!(prepared.text, "Hello. - I forgot something.");
+        assert_eq!(prepared.voices, 1);
+    }
+
+    #[test]
+    fn preserves_ordinary_music_parentheses() {
+        let prepared = prepare_cue("(music theory) is interesting.");
+
+        assert_eq!(prepared.text, "(music theory) is interesting.");
     }
 }
