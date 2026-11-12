@@ -319,6 +319,34 @@ fn a_name_mid_sentence_is_not_a_hard_word() {
 }
 
 #[test]
+fn pronouncing_table_names_at_sentence_start_are_not_hard_words() {
+    let examples = [
+        ("Hector, come here.", "hector"),
+        ("Stuart, come here.", "stuart"),
+        ("Bridget wins the lottery.", "bridget"),
+    ];
+
+    for (text, expected_name) in examples {
+        let input = line(text, 2500);
+
+        assert!(input.names.is_empty(), "names should not be provided explicitly");
+
+        let f = facts(&input);
+
+        assert!(
+            f.names.iter().any(|name| name == expected_name),
+            "{text:?}: expected {expected_name} to be detected as a name, got {:?}",
+            f.names
+        );
+
+        assert!(
+            !f.hard_words.iter().any(|(word, _)| word == expected_name),
+            "{text:?}: {expected_name} should not be graded as a hard word"
+        );
+    }
+}
+
+#[test]
 fn a_model_weighs_the_features_it_names() {
     let model: LineModel = serde_json::from_value(serde_json::json!({
         "name": "t", "about": "",

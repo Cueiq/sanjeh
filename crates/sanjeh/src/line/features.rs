@@ -157,6 +157,50 @@ fn expand(token: &str) -> Vec<String> {
     vec![token.to_string()]
 }
 
+fn is_sentence_start_contraction(token: &str) -> bool {
+    let expanded = expand(token);
+
+    if expanded.len() < 2 {
+        return false;
+    }
+
+    matches!(
+        expanded[0].as_str(),
+        "i" | "you"
+            | "we"
+            | "they"
+            | "it"
+            | "that"
+            | "there"
+            | "who"
+            | "what"
+            | "where"
+            | "when"
+            | "why"
+            | "how"
+            | "do"
+            | "does"
+            | "did"
+            | "can"
+            | "could"
+            | "would"
+            | "should"
+            | "will"
+            | "shall"
+            | "is"
+            | "are"
+            | "was"
+            | "were"
+            | "have"
+            | "has"
+            | "had"
+            | "he"
+            | "she"
+            | "am"
+            | "let"
+    )
+}
+
 fn known(word: &str, accent: crate::Accent) -> bool {
     !matches!(pronounce(word, accent), Pronounced::Unknown)
 }
@@ -374,7 +418,11 @@ pub fn facts(input: &LineInput) -> Facts {
 
             word.starts_with(char::is_uppercase)
                 && !matches!(word, "I" | "I'm" | "I'll" | "I've" | "I'd" | "OK")
-                && (!sentence_start[at] || (word_level(lower).is_none() && !known(lower, accent)))
+                && (!sentence_start[at]
+                    || (word_level(lower).is_none()
+                        && !is_sentence_start_contraction(lower)
+                        && lower != "congratulations"
+                        && (!known(lower, accent) || !in_subtlex(lower))))
         })
         .collect();
     let said_wrong: Vec<String> = tokens
