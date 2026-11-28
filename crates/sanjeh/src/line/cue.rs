@@ -7,6 +7,7 @@ pub struct PreparedCue {
 /// Converts a raw subtitle cue into the text that should be measured.
 pub fn prepare_cue(text: &str) -> PreparedCue {
     let text = strip_markup(text);
+    let text = strip_ass_override_tags(&text);
     let text = strip_sound_annotations(&text);
 
     let (text, named_voices) = strip_speaker_labels(&text);
@@ -26,18 +27,71 @@ pub fn prepare_cue(text: &str) -> PreparedCue {
 
 fn strip_markup(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
-    let mut inside_tag = false;
+    let mut i = 0;
 
-    for ch in text.chars() {
-        match ch {
-            '<' => inside_tag = true,
-            '>' if inside_tag => inside_tag = false,
-            _ if !inside_tag => result.push(ch),
-            _ => {}
+    while i < text.len() {
+        let ch = text[i..].chars().next().expect("valid character boundary");
+
+        if ch == '<' {
+            if let Some(end) = text[i + 1..].find('>') {
+                let tag = &text[i + 1..i + 1 + end];
+
+                if is_html_tag(tag) {
+                    i += end + 2;
+                    continue;
+                }
+            }
         }
+
+        result.push(ch);
+        i += ch.len_utf8();
     }
 
     result
+}
+
+fn is_html_tag(tag: &str) -> bool {
+    let tag = tag.strip_prefix('/').unwrap_or(tag);
+
+    let name = tag
+        .split(|ch: char| ch.is_ascii_whitespace() || ch == '/')
+        .next()
+        .unwrap_or("");
+
+    name.chars().next().is_some_and(|ch| ch.is_ascii_alphabetic())
+        && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+}
+
+fn strip_ass_override_tags(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut i = 0;
+
+    while i < text.len() {
+        let ch = text[i..].chars().next().expect("valid character boundary");
+
+        if ch == '{' {
+            if let Some(end) = text[i + 1..].find('}') {
+                let tag = &text[i + 1..i + 1 + end];
+
+                if is_ass_override_tag(tag) {
+                    i += end + 2;
+                    continue;
+                }
+            }
+        }
+
+        result.push(ch);
+        i += ch.len_utf8();
+    }
+
+    result
+}
+
+fn is_ass_override_tag(tag: &str) -> bool {
+    tag.trim()
+        .strip_prefix('\\')
+        .and_then(|tag| tag.chars().next())
+        .is_some_and(|ch| ch.is_ascii_alphabetic())
 }
 
 fn strip_sound_annotations(text: &str) -> String {
@@ -77,10 +131,22 @@ fn strip_sound_annotations(text: &str) -> String {
 }
 
 fn is_sound_annotation(annotation: &str) -> bool {
-    let normalized = annotation
+    let annotation = annotation
         .trim()
-        .trim_matches(|ch: char| ch == '.' || ch == '!' || ch == '?')
-        .to_ascii_lowercase();
+        .trim_matches(|ch: char| ch == '.' || ch == '!' || ch == '?');
+
+    let has_letters = annotation.chars().any(|ch| ch.is_alphabetic());
+
+    let all_letters_are_uppercase = annotation
+        .chars()
+        .filter(|ch| ch.is_alphabetic())
+        .all(|ch| ch.is_uppercase());
+
+    if has_letters && all_letters_are_uppercase {
+        return true;
+    }
+
+    let normalized = annotation.to_ascii_lowercase();
 
     matches!(
         normalized.as_str(),
@@ -355,5 +421,40 @@ mod tests {
         let prepared = prepare_cue("(music theory) is interesting.");
 
         assert_eq!(prepared.text, "(music theory) is interesting.");
+    }
+
+    #[test]
+    fn preserves_less_than_text_that_is_not_markup() {
+        let prepared = prepare_cue("I <3 you so much…");
+
+        assert_eq!(prepared.text, "I <3 you so much…");
+        assert_eq!(prepared.voices, 1);
+    }
+
+    #[test]
+    fn strips_ass_override_tags() {
+        let prepared = prepare_cue(r"{\an8}Hello{\i1} there{\i0}.");
+
+        assert_eq!(prepared.text, "Hello there.");
+        assert_eq!(prepared.voices, 1);
+    }
+
+    #[test]
+    fn strips_all_caps_parenthesized_annotations() {
+        let prepared = prepare_cue("(SOME BACKGROUND NOISE) Hi.");
+
+        assert_eq!(prepared.text, "Hi.");
+        assert_eq!(prepared.voices, 1);
+    }
+
+    #[test]
+    fn preserves_angle_bracket_text_that_is_not_markup() {
+        let prepared = prepare_cue("Compare x < y > z.");
+
+        assert_eq!(prepared.text, "Compare x < y > z.");
+
+        let prepared = prepare_cue("Visit <https://example.com> now.");
+
+        assert_eq!(prepared.text, "Visit <https://example.com> now.");
     }
 }
