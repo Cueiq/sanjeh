@@ -102,6 +102,8 @@ static NUMBER_WORDS: LazyLock<HashMap<String, Level>> = LazyLock::new(|| {
         *at = (*at).min(*level);
     }
 
+    numbers.entry("zero".to_string()).or_insert(Level::A1);
+
     numbers
 });
 
@@ -344,6 +346,23 @@ fn hyphenated_number_level(word: &str) -> Option<Level> {
     hyphenated.then_some(level)
 }
 
+/// The level of a hyphenated word when all its parts have a level.
+/// Take the hardest part's level.
+fn hyphenated_word_level(word: &str) -> Option<Level> {
+    let mut parts = word.split('-');
+
+    let first = parts.next()?;
+    let second = parts.next()?;
+
+    let mut level = word_level(first)?.max(word_level(second)?);
+
+    for part in parts {
+        level = level.max(word_level(part)?);
+    }
+
+    Some(level)
+}
+
 /// The word and the forms it may be listed under: *stopped* → *stop*,
 /// *going* → *go*, *went* → *go*.
 pub fn base_forms(word: &str) -> Vec<String> {
@@ -382,6 +401,8 @@ pub fn word_level(word: &str) -> Option<Level> {
                 .min()
                 .copied()
         })
+        .or_else(|| NUMBER_WORDS.get(&word).copied())
+        .or_else(|| hyphenated_word_level(&word))
 }
 
 /// Converts an ordinal number word to its cardinal form.
@@ -486,5 +507,23 @@ mod tests {
                 "{ordinal} should have the same level as {cardinal}"
             );
         }
+    }
+
+    #[test]
+    fn zero_has_a_number_level() {
+        assert_eq!(word_level("zero"), Some(Level::A1));
+    }
+
+    #[test]
+    fn hyphenated_words_take_the_hardest_component_level() {
+        let expected = ["hundred", "year", "old"]
+            .into_iter()
+            .map(|part| word_level(part).expect("Each component should have a level"))
+            .max()
+            .unwrap();
+
+        assert_eq!(word_level("hundred-year-old"), Some(expected));
+
+        assert_ne!(word_level("hundred-year-old"), Some(Level::C1));
     }
 }

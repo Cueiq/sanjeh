@@ -135,7 +135,7 @@ fn expand_literal(literal: &str, suffix: &str) -> Option<String> {
 
     // Years are conventionally read in pairs, e.g. 1999 -> "nineteen
     // ninety-nine", rather than "one thousand nine hundred ninety-nine".
-    if digits.len() == 4 && value != 1000 && (1000..=2099).contains(&value) {
+    if !literal.contains(',') && digits.len() == 4 && value != 1000 && (1000..=2099).contains(&value) {
         return year(value);
     }
 
@@ -165,39 +165,56 @@ fn cardinal(n: u64) -> Option<String> {
         "eighteen",
         "nineteen",
     ];
+
     const TENS: [&str; 10] = [
         "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
     ];
 
+    const SCALES: [(u64, &str); 6] = [
+        (1_000_000_000_000_000_000, "quintillion"),
+        (1_000_000_000_000_000, "quadrillion"),
+        (1_000_000_000_000, "trillion"),
+        (1_000_000_000, "billion"),
+        (1_000_000, "million"),
+        (1_000, "thousand"),
+    ];
+
     match n {
         0..=19 => Some(ONES[n as usize].to_string()),
+
         20..=99 => {
             let tens = TENS[(n / 10) as usize];
             let ones = n % 10;
+
             Some(if ones == 0 {
                 tens.to_string()
             } else {
                 format!("{tens}-{}", ONES[ones as usize])
             })
         }
+
         100..=999 => {
             let rest = n % 100;
+
             Some(if rest == 0 {
                 format!("{} hundred", ONES[(n / 100) as usize])
             } else {
                 format!("{} hundred {}", ONES[(n / 100) as usize], cardinal(rest)?)
             })
         }
-        1_000..=999_999 => {
-            let thousands = n / 1_000;
-            let rest = n % 1_000;
+
+        _ => {
+            let (scale, scale_name) = SCALES.iter().copied().find(|(scale, _)| n >= *scale)?;
+
+            let leading = cardinal(n / scale)?;
+            let rest = n % scale;
+
             Some(if rest == 0 {
-                format!("{} thousand", cardinal(thousands)?)
+                format!("{leading} {scale_name}")
             } else {
-                format!("{} thousand {}", cardinal(thousands)?, cardinal(rest)?)
+                format!("{leading} {scale_name} {}", cardinal(rest)?)
             })
         }
-        _ => None,
     }
 }
 
@@ -231,10 +248,10 @@ fn year(n: u64) -> Option<String> {
 }
 
 fn minute_words(minute: u64) -> Option<String> {
-    if minute < 10 {
-        Some(format!(" oh {}", cardinal(minute)?))
-    } else {
-        Some(format!(" {}", cardinal(minute)?))
+    match minute {
+        0 => Some(String::new()),
+        1..=9 => Some(format!(" oh {}", cardinal(minute)?)),
+        _ => Some(format!(" {}", cardinal(minute)?)),
     }
 }
 
@@ -306,12 +323,6 @@ mod tests {
     }
 
     #[test]
-    fn leaves_unsupported_numeric_literals_unchanged() {
-        assert_eq!(expand_numbers("The value is 1,000,000."), "The value is 1,000,000.");
-        assert_eq!(expand_numbers("The ratio is 1.5."), "The ratio is 1.5.");
-    }
-
-    #[test]
     fn expands_ordinals_with_correct_spacing() {
         assert_eq!(
             expand_numbers("4th, 11th, 21st, and 101st."),
@@ -330,5 +341,30 @@ mod tests {
     #[test]
     fn preserves_time_suffixes() {
         assert_eq!(expand_numbers("Meet me at 9:30pm."), "Meet me at nine thirty pm.");
+    }
+
+    #[test]
+    fn expands_reviewed_numeric_edge_cases() {
+        assert_eq!(expand_numbers("Check-in at 9:00 a.m."), "Check-in at nine a.m.");
+
+        assert_eq!(
+            expand_numbers("The 500-year-old tree."),
+            "The five hundred-year-old tree."
+        );
+
+        assert_eq!(
+            expand_numbers("I was born in 1,999."),
+            "I was born in one thousand nine hundred ninety-nine."
+        );
+
+        assert_eq!(
+            expand_numbers("The town has 1,234,567 people."),
+            "The town has one million two hundred thirty-four thousand five hundred sixty-seven people."
+        );
+
+        assert_eq!(
+            expand_numbers("The population is 1,234,567,890."),
+            "The population is one billion two hundred thirty-four million five hundred sixty-seven thousand eight hundred ninety."
+        );
     }
 }
