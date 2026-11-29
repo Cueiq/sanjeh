@@ -124,6 +124,9 @@ fn the_word_lists_are_whole_and_the_examples_in_them() {
     assert_eq!(weak.len(), data.weak_forms.len(), "a weak form listed twice");
     let fused: HashSet<&str> = data.fusions.iter().map(|fusion| fusion.words.as_str()).collect();
     assert_eq!(fused.len(), data.fusions.len(), "a fusion listed twice");
+    assert!(weak.contains("them"), "them must remain a weak form");
+    assert!(!fused.contains("them"), "them must not be a standalone fusion");
+    assert!(!fused.contains("can not"), "can not must not be a fusion");
     let sounds: HashSet<&str> = data.fusions.iter().map(|fusion| fusion.sound.as_str()).collect();
     assert_eq!(
         sounds.len(),
@@ -161,9 +164,7 @@ fn full_form_fusions_are_found() {
         ("let me", "lemme"),
         ("give me", "gimme"),
         ("come on", "c'mon"),
-        ("can not", "cannot"),
         ("because", "'cause"),
-        ("them", "'em"),
     ];
 
     for (input, expected_sound) in cases {
@@ -182,7 +183,7 @@ fn full_form_fusions_are_found() {
 }
 
 #[test]
-fn leading_apostrophe_fusions_keep_their_apostrophe() {
+fn leading_apostrophe_forms_keep_their_apostrophe() {
     for input in ["'cause", "'em", "'Cause", "'EM", "’cause", "’em"] {
         let words = line_words(input);
 
@@ -201,6 +202,39 @@ fn leading_apostrophe_fusions_keep_their_apostrophe() {
                 vec!["hello"]
             },
             "{input}"
+        );
+    }
+}
+
+#[test]
+fn can_not_is_not_a_fusion() {
+    for accent in [Accent::Us, Accent::Gb] {
+        let results = melts("can not", accent);
+
+        assert!(
+            results.iter().all(|melt| melt.rule != "fusion"),
+            "can not must not be treated as a fusion for {accent:?}"
+        );
+    }
+}
+
+#[test]
+fn them_uses_its_contextual_rule_after_another_word() {
+    for accent in [Accent::Us, Accent::Gb] {
+        let results = melts("Tell them", accent);
+
+        let them = results
+            .iter()
+            .find(|melt| melt.rule == "them")
+            .unwrap_or_else(|| panic!("the contextual them rule was not found for {accent:?}"));
+
+        assert_eq!(them.words, 0..2);
+        assert!(!them.sound.is_empty());
+        assert!(!them.ipa.is_empty());
+
+        assert!(
+            results.iter().all(|melt| melt.rule != "fusion"),
+            "them must use its contextual rule, not a fusion"
         );
     }
 }

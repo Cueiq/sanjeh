@@ -88,8 +88,24 @@ fn h_and_them_drop_inside_a_sentence() {
 }
 
 #[test]
-fn them_fusion_is_kept_after_another_fusion() {
-    has("I don't know them.", Us, "fusion 'em");
+fn them_is_not_fused_after_another_fusion() {
+    for accent in [Us, Gb] {
+        let results = melts("I don't know them.", accent);
+
+        assert!(
+            results
+                .iter()
+                .any(|melt| melt.rule == "fusion" && melt.sound == "dunno"),
+            "{accent:?}: the don't know fusion should remain"
+        );
+
+        assert!(
+            results
+                .iter()
+                .all(|melt| !(melt.rule == "fusion" && melt.sound == "'em")),
+            "{accent:?}: them must not be a standalone fusion"
+        );
+    }
 }
 
 #[test]
