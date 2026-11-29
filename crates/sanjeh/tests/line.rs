@@ -65,6 +65,14 @@ fn a_real_slang_word_in_subtlex_is_not_said_wrong() {
         "a real word should not be treated as a name: {:?}",
         f.names
     );
+
+    assert!(
+        f.hard_words
+            .iter()
+            .any(|(word, level)| { word == "wanky" && *level == sanjeh::levels::Level::C1 }),
+        "an unlisted but accepted SUBTLEX word should receive C1: {:?}",
+        f.hard_words
+    );
 }
 
 #[test]
@@ -547,4 +555,35 @@ fn line_input_accepts_missing_language() {
     }"#;
 
     assert!(serde_json::from_str::<sanjeh::line::LineInput>(json).is_ok());
+}
+
+#[test]
+fn a_single_occurrence_subtitle_typo_is_not_a_known_word() {
+    let f = facts(&line("Bring her to my woom.", 3000));
+
+    assert!(
+        f.said_wrong.iter().any(|word| word == "woom"),
+        "a one-occurrence subtitle typo should not be accepted: {:?}",
+        f.said_wrong
+    );
+
+    assert!(
+        f.why_not(Skill::Ear).contains(&WhyNot::SaidWrong {
+            words: vec!["woom".to_string()]
+        }),
+        "the line should not be practisable with this typo"
+    );
+}
+
+#[test]
+fn an_unlisted_subtlex_word_gets_c1() {
+    let f = facts(&line("We visited the tearoom.", 3000));
+
+    assert!(
+        f.hard_words
+            .iter()
+            .any(|(word, level)| { word == "tearoom" && *level == sanjeh::levels::Level::C1 }),
+        "an accepted but unlisted SUBTLEX word should receive C1: {:?}",
+        f.hard_words
+    );
 }
