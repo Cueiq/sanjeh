@@ -473,7 +473,7 @@ pub fn facts(input: &LineInput) -> Facts {
             if FILLERS.contains(&word.as_str()) {
                 continue;
             }
-            let level = word_level(&word).or_else(|| known(&word, accent).then_some(Level::C1));
+            let level = word_level(&word).or_else(|| (known(&word, accent) || in_subtlex(&word)).then_some(Level::C1));
             if let Some(level) = level {
                 levels.push((level.rank(), word.clone()));
                 if level > Level::B1 && !hard_words.iter().any(|(w, _)| *w == word) {
