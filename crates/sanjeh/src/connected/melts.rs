@@ -97,6 +97,7 @@ pub fn line_words(line: &str) -> Vec<Range<usize>> {
 /// The line's words, each with its phrase: punctuation starts the next.
 fn phrased(line: &str) -> Vec<(Range<usize>, usize)> {
     let chars: Vec<(usize, char)> = line.char_indices().collect();
+    let data = connected_speech();
     let letter = |at: usize| chars.get(at).is_some_and(|(_, c)| c.is_alphanumeric());
     let mut words = Vec::new();
     let mut phrase = 0;
@@ -108,25 +109,30 @@ fn phrased(line: &str) -> Vec<(Range<usize>, usize)> {
         let rest = &line[start..];
         let normalized_rest = rest.to_lowercase().replace('’', "'");
 
-        let leading_fusion = connected_speech().fusions.iter().find_map(|fusion| {
-            let sound = fusion.sound.to_lowercase().replace('’', "'");
+        let leading_apostrophe = data
+            .fusions
+            .iter()
+            .map(|fusion| fusion.sound.as_str())
+            .chain(data.weak_forms.iter().map(|form| form.sound.as_str()))
+            .find_map(|sound| {
+                let sound = sound.to_lowercase().replace('’', "'");
 
-            if !sound.starts_with('\'') || !normalized_rest.starts_with(&sound) {
-                return None;
-            }
+                if !sound.starts_with('\'') || !normalized_rest.starts_with(&sound) {
+                    return None;
+                }
 
-            let end = rest
-                .char_indices()
-                .nth(sound.chars().count())
-                .map_or(line.len(), |(offset, _)| start + offset);
+                let end = rest
+                    .char_indices()
+                    .nth(sound.chars().count())
+                    .map_or(line.len(), |(offset, _)| start + offset);
 
-            let next = line[end..].chars().next();
+                let next = line[end..].chars().next();
 
-            next.is_none_or(|next| !next.is_alphanumeric() && !matches!(next, '\'' | '’' | '-'))
-                .then_some(end)
-        });
+                next.is_none_or(|next| !next.is_alphanumeric() && !matches!(next, '\'' | '’' | '-'))
+                    .then_some(end)
+            });
 
-        if let Some(end) = leading_fusion {
+        if let Some(end) = leading_apostrophe {
             if paused && !words.is_empty() {
                 phrase += 1;
             }
@@ -371,15 +377,6 @@ fn fusions(words: &[Word], accent: Accent, taken: &mut [bool], found: &mut Vec<M
     while at < words.len() {
         let fused = data.fusions.iter().find_map(|fusion| {
             let parts: Vec<&str> = fusion.words.split(' ').collect();
-            // Let the contextual "them" rule take precedence over the standalone fusion.
-            if fusion.words == "them"
-                && at > 0
-                && words[at - 1].phrase == words[at].phrase
-                && words[at - 1].ipa.is_some()
-                && !taken[at - 1]
-            {
-                return None;
-            }
             let end = at + parts.len();
             let these = words.get(at..end)?;
             let same = these.iter().zip(&parts).all(|(word, part)| word.lower == *part)

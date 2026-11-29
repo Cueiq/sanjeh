@@ -84,7 +84,7 @@ fn a_pair_written_as_said_and_its_melts_are_reasons() {
 }
 
 #[test]
-fn leading_apostrophe_fusions_are_written_reasons_in_line_analysis() {
+fn leading_apostrophe_forms_are_written_reasons_in_line_analysis() {
     let cases = [
         ("I did it 'cause I could.", "'cause", "because"),
         ("Tell 'em what happened.", "'em", "them"),

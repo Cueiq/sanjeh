@@ -529,11 +529,20 @@ pub fn facts(input: &LineInput) -> Facts {
     let written: Vec<(String, String)> = tokens
         .iter()
         .filter_map(|t| {
-            connected_speech()
+            let full = connected_speech()
                 .fusions
                 .iter()
-                .find(|f| f.sound == *t)
-                .map(|f| (t.clone(), f.words.clone()))
+                .find(|fusion| fusion.sound == *t)
+                .map(|fusion| fusion.words.clone())
+                .or_else(|| {
+                    connected_speech()
+                        .weak_forms
+                        .iter()
+                        .find(|form| form.sound == *t && form.sound.starts_with('\''))
+                        .map(|form| form.word.clone())
+                })?;
+
+            Some((t.clone(), full))
         })
         .collect();
     let enabled_hard_sounds = hard_sound_profile(input.language.as_deref());
