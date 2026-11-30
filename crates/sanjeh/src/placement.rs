@@ -6,6 +6,8 @@
 //! the only randomness is a seed the caller gives, so a test can be run again
 //! and give the same questions.
 
+pub mod item_bank;
+
 use serde::{Deserialize, Serialize};
 
 use crate::levels::Level;
