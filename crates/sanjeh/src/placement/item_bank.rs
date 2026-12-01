@@ -1,7 +1,12 @@
 //! Item bank data types and JSONL parsing.
 
 use serde::{Deserialize, Serialize};
-use std::io::BufRead;
+use std::{
+    collections::{HashMap, HashSet},
+    io::BufRead,
+};
+
+use crate::levels::Level;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -76,6 +81,30 @@ impl std::error::Error for ItemBankParseError {
     }
 }
 
+/// A problem found while checking an item bank.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItemBankValidationIssue {
+    MissingLicence { item_id: String },
+
+    DuplicateId { item_id: String },
+
+    EmptyContent { item_id: String },
+
+    MissingWordLabel { item_id: String },
+
+    MissingAudioReference { item_id: String },
+
+    InvalidDifficulty { item_id: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemBankReport {
+    pub total_items: usize,
+    pub skill_counts: HashMap<Skill, usize>,
+    pub difficulty_counts: HashMap<Level, usize>,
+    pub issues: Vec<ItemBankValidationIssue>,
+}
+
 /// Parses a JSONL item bank into a vector of items.
 /// Each line must contain one valid JSON item.
 pub fn parse_items_jsonl<R: BufRead>(reader: R) -> Result<Vec<Item>, ItemBankParseError> {
@@ -97,6 +126,81 @@ pub fn parse_items_jsonl<R: BufRead>(reader: R) -> Result<Vec<Item>, ItemBankPar
     Ok(items)
 }
 
+/// Validates items and collects statistics about the item bank.
+pub fn validate_items(items: &[Item]) -> ItemBankReport {
+    let mut report = ItemBankReport {
+        total_items: items.len(),
+
+        skill_counts: HashMap::from([(Skill::Ear, 0), (Skill::Mouth, 0), (Skill::Vocabulary, 0)]),
+
+        difficulty_counts: Level::ALL.into_iter().map(|level| (level, 0)).collect(),
+
+        issues: Vec::new(),
+    };
+
+    let mut seen_ids = HashSet::new();
+    let mut reported_duplicate_ids = HashSet::new();
+
+    for item in items {
+        // Count items by skill.
+        *report.skill_counts.entry(item.skill).or_insert(0) += 1;
+
+        // Check for duplicate IDs.
+        if !seen_ids.insert(item.id.as_str()) && reported_duplicate_ids.insert(item.id.as_str()) {
+            report.issues.push(ItemBankValidationIssue::DuplicateId {
+                item_id: item.id.clone(),
+            });
+        }
+
+        // Check that the licence is not empty.
+        if item.licence.trim().is_empty() {
+            report.issues.push(ItemBankValidationIssue::MissingLicence {
+                item_id: item.id.clone(),
+            });
+        }
+
+        // Check that the item's text is not empty.
+        if item.content.text.trim().is_empty() {
+            report.issues.push(ItemBankValidationIssue::EmptyContent {
+                item_id: item.id.clone(),
+            });
+        }
+
+        // A yes/no item must specify whether its text is a real word.
+        if item.task == Task::YesNo && item.content.is_word.is_none() {
+            report.issues.push(ItemBankValidationIssue::MissingWordLabel {
+                item_id: item.id.clone(),
+            });
+        }
+
+        // A dictation item must reference an audio file.
+        let has_audio_reference = item
+            .content
+            .audio
+            .as_deref()
+            .is_some_and(|path| !path.trim().is_empty());
+
+        if item.task == Task::Dictation && !has_audio_reference {
+            report.issues.push(ItemBankValidationIssue::MissingAudioReference {
+                item_id: item.id.clone(),
+            });
+        }
+
+        // Difficulty must be a finite value between 1 and 6.
+        if !item.difficulty.is_finite() || !(1.0..=6.0).contains(&item.difficulty) {
+            report.issues.push(ItemBankValidationIssue::InvalidDifficulty {
+                item_id: item.id.clone(),
+            });
+        } else {
+            let level = Level::of_rank(item.difficulty);
+
+            *report.difficulty_counts.entry(level).or_insert(0) += 1;
+        }
+    }
+
+    report
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +209,41 @@ mod tests {
         format!(
             r#"{{"id":"{id}","skill":"ear","task":"dictation","content":{{"text":"Can I get a coffee, please?","audio":"cv/0412.mp3"}},"words":6,"difficulty":3.4,"discrimination":1.0,"calibrated":false,"source":"Common Voice","licence":"CC0"}}"#
         )
+    }
+
+    fn make_test_item(id: &str, skill: Skill, task: Task, difficulty: f64) -> Item {
+        let content = match task {
+            Task::YesNo => ItemContent {
+                text: "Is this a real word?".to_string(),
+                audio: None,
+                is_word: Some(false),
+            },
+
+            Task::Dictation => ItemContent {
+                text: "Can I get a coffee?".to_string(),
+                audio: Some("audio/test.mp3".to_string()),
+                is_word: None,
+            },
+
+            Task::Say => ItemContent {
+                text: "Hello there!".to_string(),
+                audio: None,
+                is_word: None,
+            },
+        };
+
+        Item {
+            id: id.to_string(),
+            skill,
+            task,
+            content,
+            words: 3,
+            difficulty,
+            discrimination: 1.0,
+            calibrated: false,
+            source: "Test".to_string(),
+            licence: "CC0".to_string(),
+        }
     }
 
     #[test]
@@ -243,5 +382,127 @@ mod tests {
         let items = parse_items_jsonl(reader).unwrap();
 
         assert!(items.is_empty());
+    }
+
+    #[test]
+    fn validate_items_counts_skills_and_difficulty_levels() {
+        let items = vec![
+            make_test_item("ear-a1", Skill::Ear, Task::Say, 1.5),
+            make_test_item("ear-b1", Skill::Ear, Task::Dictation, 3.5),
+            make_test_item("mouth-a2", Skill::Mouth, Task::YesNo, 2.5),
+            make_test_item("vocab-c1", Skill::Vocabulary, Task::Say, 5.5),
+        ];
+
+        let report = validate_items(&items);
+
+        assert_eq!(report.total_items, 4);
+
+        assert_eq!(report.skill_counts[&Skill::Ear], 2);
+        assert_eq!(report.skill_counts[&Skill::Mouth], 1);
+        assert_eq!(report.skill_counts[&Skill::Vocabulary], 1);
+
+        assert_eq!(report.difficulty_counts[&Level::A1], 1);
+        assert_eq!(report.difficulty_counts[&Level::A2], 1);
+        assert_eq!(report.difficulty_counts[&Level::B1], 1);
+        assert_eq!(report.difficulty_counts[&Level::C1], 1);
+
+        assert!(report.issues.is_empty());
+    }
+
+    #[test]
+    fn validate_items_reports_duplicate_ids_only_once() {
+        let items = vec![
+            make_test_item("item-1", Skill::Ear, Task::Say, 2.5),
+            make_test_item("item-1", Skill::Mouth, Task::Say, 3.5),
+            make_test_item("item-1", Skill::Vocabulary, Task::Say, 4.5),
+        ];
+
+        let report = validate_items(&items);
+
+        let duplicate_count = report
+            .issues
+            .iter()
+            .filter(|issue| {
+                matches!(
+                    issue,
+                    ItemBankValidationIssue::DuplicateId { item_id }
+                        if item_id == "item-1"
+                )
+            })
+            .count();
+
+        assert_eq!(duplicate_count, 1);
+    }
+
+    #[test]
+    fn validate_items_reports_missing_required_fields() {
+        let mut missing_licence = make_test_item("item-1", Skill::Ear, Task::Say, 2.5);
+        missing_licence.licence = "  ".to_string();
+
+        let mut empty_content = make_test_item("item-2", Skill::Mouth, Task::Say, 3.5);
+        empty_content.content.text = "   ".to_string();
+
+        let mut missing_word_label = make_test_item("item-3", Skill::Vocabulary, Task::YesNo, 2.5);
+        missing_word_label.content.is_word = None;
+
+        let mut missing_audio = make_test_item("item-4", Skill::Ear, Task::Dictation, 3.5);
+        missing_audio.content.audio = None;
+
+        let items = vec![missing_licence, empty_content, missing_word_label, missing_audio];
+
+        let report = validate_items(&items);
+
+        assert!(report.issues.contains(&ItemBankValidationIssue::MissingLicence {
+            item_id: "item-1".to_string(),
+        }));
+
+        assert!(report.issues.contains(&ItemBankValidationIssue::EmptyContent {
+            item_id: "item-2".to_string(),
+        }));
+
+        assert!(report.issues.contains(&ItemBankValidationIssue::MissingWordLabel {
+            item_id: "item-3".to_string(),
+        }));
+
+        assert!(report.issues.contains(&ItemBankValidationIssue::MissingAudioReference {
+            item_id: "item-4".to_string(),
+        }));
+
+        assert_eq!(report.issues.len(), 4);
+    }
+
+    #[test]
+    fn validate_items_reports_invalid_difficulty() {
+        let items = vec![
+            make_test_item("item-nan", Skill::Ear, Task::Say, f64::NAN),
+            make_test_item("item-high", Skill::Mouth, Task::Say, 6.5),
+            make_test_item("item-low", Skill::Vocabulary, Task::Say, 0.5),
+        ];
+
+        let report = validate_items(&items);
+
+        assert_eq!(
+            report
+                .issues
+                .iter()
+                .filter(|issue| { matches!(issue, ItemBankValidationIssue::InvalidDifficulty { .. }) })
+                .count(),
+            3
+        );
+
+        let valid_difficulty_count: usize = report.difficulty_counts.values().sum();
+
+        assert_eq!(valid_difficulty_count, 0);
+    }
+
+    #[test]
+    fn validate_items_handles_empty_bank() {
+        let report = validate_items(&[]);
+
+        assert_eq!(report.total_items, 0);
+        assert!(report.issues.is_empty());
+
+        assert!(report.skill_counts.values().all(|count| *count == 0));
+        assert!(report.difficulty_counts.values().all(|count| *count == 0));
     }
 }
