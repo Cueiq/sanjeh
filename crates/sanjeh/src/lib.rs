@@ -12,6 +12,8 @@ pub mod line;
 pub mod placement;
 mod pronounce;
 pub use pronounce::{Accent, Pronounced, pronounce, readings, warm_pronouncing};
+pub mod words;
+pub use words::is_a_real_word;
 
 /// The rules of connected speech and their word lists, as data: for a copy
 /// kept beside an app's own code, held to this one by its tests.
@@ -23,6 +25,10 @@ pub const PRONOUNCING_NOTICE: &str = include_str!("../../../data/pronouncing/NOT
 /// The notices the word level lists' sources ask to be shipped with them:
 /// an app that measures lines (`line`) or words (`levels`) carries them.
 pub const LEVELS_NOTICE: &str = include_str!("../../../data/levels/NOTICE.md");
+
+/// The notice the English words list's source asks to be shipped with it:
+/// an app that refuses real words (`words`, `placement`) carries it.
+pub const WORDS_NOTICE: &str = include_str!("../../../data/words/NOTICE.md");
 
 use unicode_normalization::UnicodeNormalization;
 
