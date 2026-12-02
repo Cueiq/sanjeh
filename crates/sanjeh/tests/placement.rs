@@ -66,7 +66,7 @@ fn no_word_is_a_real_word_near_word_or_base_form() {
 fn no_word_is_offensive() {
     let bad = [
         "arse", "assb", "assh", "assw", "boob", "cock", "crap", "cunt", "dick", "fagg", "fuck", "jizz", "kike", "nigg",
-        "rape", "shit", "slut", "spic", "tits", "twat", "wank",
+        "rape", "shit", "slut", "spic", "tits", "twat", "wank", "fag", "coon", "wog", "tard", "fuc",
     ];
     for seed in 1..=10 {
         for word in made_up_words(300, seed) {
