@@ -1,8 +1,8 @@
 # Benchmarks
 
-A benchmark is labelled items, a fixed split, and a card saying where they
-came from. Models are fitted on `fit` and judged on `test`, never the other
-way round; results are reported **per level**.
+A line benchmark is labelled items, a fixed split, and a card saying where
+they came from. Models are fitted on `fit` and judged on `test`, never the
+other way round; results are reported **per level**.
 
 ## Line benchmarks
 
@@ -41,6 +41,72 @@ cargo run -q --bin sanjeh -- line bench <items.jsonl> --model models/line/<name>
   share they found right — what a learner would be given;
 - **called worth it, yes**: of the lines it calls worth it, the share rated so;
 - votes matched **by the level it gave**.
+
+
+## Placement item banks
+
+Placement item banks are separate from line benchmarks. They provide
+the items used by the adaptive placement test, rather than labelled
+lines with `fit` and `test` splits.
+
+A placement bank is a directory containing an `items.jsonl` file,
+a `card.md` file describing the bank, and any referenced content
+files such as audio.
+
+For example:
+
+```text
+placement-bank/
+├── items.jsonl
+├── card.md
+└── cv/
+    └── 0412.mp3
+```
+
+### Item data
+
+`items.jsonl` is a JSON Lines (JSONL) file: each line contains one
+complete JSON object describing one placement item.
+
+For example:
+
+```jsonl
+{"id":"listen-cv-0412","skill":"ear","task":"dictation","content":{"text":"Can I get a coffee, please?","audio":"cv/0412.mp3"},"words":6,"difficulty":3.4,"discrimination":1.0,"calibrated":false,"source":"Common Voice","licence":"CC0"}
+```
+
+Items have a skill (`ear`, `mouth`, or `vocabulary`) and a task
+(`yes-no`, `dictation`, or `say`). Their difficulty is a finite
+number between 1.0 and 6.0, corresponding to CEFR levels A1–C2.
+
+The optional `content.audio` field refers to an audio file relative
+to the bank directory. A `dictation` item must provide an audio
+reference. A `yes-no` item must specify `content.is_word`, which
+indicates whether its text is a real English word or a made-up word.
+
+See [Placement: the item bank](../docs/placement.md#the-item-bank)
+for the complete item format, field definitions, difficulty bands,
+and validation rules.
+
+### Checking a placement bank
+
+Run the checker from the repository root:
+
+```bash
+cargo run -p sanjeh -- placement check path/to/placement-bank
+```
+
+The checker parses `items.jsonl`, checks that `card.md` is present
+and readable, validates the items, and checks referenced audio files.
+
+It reports item counts by skill and difficulty level, along with
+any validation issues. A successful check prints `VALID` and exits
+successfully. An invalid bank prints the detected issues and exits
+with a non-zero status.
+
+The checker verifies that licence fields are present and non-empty,
+but does not determine whether the stated licences grant the required
+rights. It also checks that referenced audio files are readable and
+non-empty, but does not validate their audio encoding.
 
 ## Sets
 
