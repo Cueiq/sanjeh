@@ -12,7 +12,7 @@
 
 use sanjeh::levels::{base_forms, listed_level};
 use sanjeh::placement::made_up_words;
-use sanjeh::{Accent, Pronounced, pronounce};
+use sanjeh::words::is_a_real_word;
 
 /// The same seed gives the same words.
 #[test]
@@ -35,16 +35,10 @@ fn a_different_seed_gives_other_words() {
 fn no_word_is_a_real_word_near_word_or_base_form() {
     for seed in 1..=5 {
         for word in made_up_words(200, seed) {
-            assert!(
-                matches!(pronounce(&word, Accent::Us), Pronounced::Unknown),
-                "{word} is in the pronouncing table"
-            );
+            assert!(!is_a_real_word(&word), "{word} is a real word");
             assert!(listed_level(&word).is_none(), "{word} is in the word lists");
             for form in base_forms(&word) {
-                assert!(
-                    matches!(pronounce(&form, Accent::Us), Pronounced::Unknown),
-                    "{word}'s base form {form} is in the pronouncing table"
-                );
+                assert!(!is_a_real_word(&form), "{word}'s base form {form} is a real word");
                 assert!(
                     listed_level(&form).is_none(),
                     "{word}'s base form {form} is in the word lists"

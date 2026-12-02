@@ -3,10 +3,11 @@
 //! the placement (`docs/placement.md`, "Vocabulary yes/no") shows them
 //! beside real words, so that answering yes to everything scores nothing.
 //! In the spirit of Wuggy (Keuleers and Brysbaert, 2010): built from real
-//! words' letter chunks, refused when the word is real, listed, one change
-//! from a listed word, or whose base form is real, and matched to real
-//! words' length and syllable count, band by band, so length gives nothing
-//! away.
+//! words' letter chunks, refused when the word is real by the dictionary
+//! list or the pronouncing table (`words::is_a_real_word`), listed, one
+//! change from a listed word, or whose base form is real, and matched to
+//! real words' length and syllable count, band by band, so length gives
+//! nothing away.
 //!
 //! The generator is built only from words the level lists grade
 //! (`listed_level`), never the CMU table's names, places and abbreviations
@@ -25,13 +26,9 @@ use std::sync::LazyLock;
 
 use crate::levels::{base_forms, listed_level};
 use crate::pronounce::every_word;
+use crate::words::is_a_real_word;
 
 use super::Seed;
-
-/// Every word the pronouncing table knows, for refusing anything real:
-/// the candidate itself and any of its base forms. Built once, like `alike`
-/// builds its candidates.
-static REAL: LazyLock<HashSet<&'static str>> = LazyLock::new(|| every_word().map(|(word, _, _)| word).collect());
 
 /// The listed words a made-up word is built from, sorted into bands by
 /// letter length: `BANDS[5]` is every five-letter word the level lists
@@ -78,13 +75,14 @@ const OFFENSIVE: &[&str] = &[
     "rape", "shit", "slut", "spic", "tits", "twat", "wank", "fag", "coon", "wog", "tard", "fuc",
 ];
 
-/// A made-up word must not be a word, must not be one change from a listed
-/// word, must not have a real base form, must have a vowel, and must not
-/// show an offensive substring. Built from the lists' own forms
+/// A made-up word must not be a word — by the dictionary list or the
+/// pronouncing table (`is_a_real_word`) — must not be one change from a
+/// listed word, must not have a real base form, must have a vowel, and must
+/// not show an offensive substring. Built from the lists' own forms
 /// (`listed_level`), so a near-word at any level — *reliberate* (deliberate,
 /// B2), *hircing* (hiring, A2) — is caught, not only A1 and A2.
-fn is_refused(word: &str) -> bool {
-    if REAL.contains(word) || listed_level(word).is_some() {
+pub fn is_refused(word: &str) -> bool {
+    if is_a_real_word(word) || listed_level(word).is_some() {
         return true;
     }
     if word.bytes().all(|byte| !VOWEL_LETTERS.contains(&byte)) {
@@ -96,15 +94,20 @@ fn is_refused(word: &str) -> bool {
     if one_change_from_a_listed_word(word) {
         return true;
     }
-    // Inflected real words get through the table: *proddings* (prodding),
-    // *dippiest* (dippy), *goriness* (goriness). Also refuse a word when
-    // any of its base forms is real or listed, as `levels::base_forms`
-    // undoes endings.
-    if base_forms(word)
-        .iter()
-        .any(|form| REAL.contains(form.as_str()) || listed_level(form).is_some())
-    {
-        return true;
+    // Inflected real words get through both the table and the list:
+    // *proddings* (prodding), *dippiest* (dippy), *appeaser* (appease),
+    // *exploiters* (exploiter, then exploit). `levels::base_forms` undoes
+    // one ending at a time, so walk two levels down, refusing any form
+    // that is real or listed.
+    for form in base_forms(word) {
+        if is_a_real_word(&form) || listed_level(&form).is_some() {
+            return true;
+        }
+        for base in base_forms(&form) {
+            if is_a_real_word(&base) || listed_level(&base).is_some() {
+                return true;
+            }
+        }
     }
     false
 }
