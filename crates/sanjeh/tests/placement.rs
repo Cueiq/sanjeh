@@ -61,6 +61,7 @@ fn no_word_is_offensive() {
     let bad = [
         "arse", "assb", "assh", "assw", "boob", "cock", "crap", "cunt", "dick", "fagg", "fuck", "jizz", "kike", "nigg",
         "rape", "shit", "slut", "spic", "tits", "twat", "wank", "fag", "coon", "wog", "tard", "fuc", "nig", "dik",
+        "clit",
     ];
     for seed in 1..=10 {
         for word in made_up_words(300, seed) {

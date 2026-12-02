@@ -346,6 +346,14 @@ pub fn word_level(word: &str) -> Option<Level> {
         .copied()
 }
 
+/// The level of a word the lists grade as a headword, written as the lists
+/// write it — not as one of the forms its part of speech takes
+/// (`listed_level`): *men* is a listed form of *man*, but only *man* is the
+/// headword. `None` for any other word.
+pub fn headword_level(word: &str) -> Option<Level> {
+    WORDS.get(&word.to_lowercase()).copied()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,5 +389,14 @@ mod tests {
         assert_eq!(Level::of_rank(4.0), Level::B2);
         assert_eq!(Level::of_rank(0.2), Level::A1);
         assert_eq!(Level::of_rank(9.0), Level::C2);
+    }
+
+    #[test]
+    fn a_headword_level_takes_the_word_as_the_lists_write_it() {
+        assert_eq!(headword_level("man"), Some(Level::A1));
+        assert_eq!(headword_level("go"), Some(Level::A1), "the verb's level");
+        assert_eq!(headword_level("men"), None, "a form, not the headword");
+        assert_eq!(headword_level("going"), None, "a form, not the headword");
+        assert_eq!(headword_level("Pasadena"), None);
     }
 }

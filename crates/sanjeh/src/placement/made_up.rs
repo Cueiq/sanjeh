@@ -15,16 +15,18 @@
 //! alone. A candidate is the head half of one listed word joined to the
 //! tail half of another of the same length, each cut at a chunk boundary,
 //! so neither word shows through (`ompilations`, `reliberate`). Length and
-//! syllable count are drawn from a real source word, and a candidate is
+//! syllable count are drawn from a listed headword — the words the lists
+//! grade as entries, not the inflected forms beside them, because the real
+//! words a learner meets are headwords drawn by band — and a candidate is
 //! kept only when its length and vowel runs match, so the output's spread
-//! of lengths and syllables follows the lists', not a flat pick over 2–12.
-//! Candidates are generated lazily, so the count asked for is the count
-//! returned no matter how many are refused.
+//! of lengths and syllables follows the headwords', not a flat pick over
+//! 2–12. Candidates are generated lazily, so the count asked for is the
+//! count returned no matter how many are refused.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use crate::levels::{base_forms, listed_level};
+use crate::levels::{Level, base_forms, headword_level, listed_level};
 use crate::pronounce::every_word;
 use crate::words::is_a_real_word;
 
@@ -52,12 +54,31 @@ static BANDS: LazyLock<Vec<Vec<&'static str>>> = LazyLock::new(|| {
     bands
 });
 
-/// The listed words as one flat list, for picking a source word by
+/// The listed headwords — the words the lists grade as entries, not the
+/// inflected forms beside them (`ads`, `got`, `men` are forms of `ad`,
+/// `get`, `man`) — as one flat list, for picking a source word by
 /// real-word weight: a random source word's length and vowel runs are the
 /// band and syllable count a candidate must match, so the output's spread
-/// of lengths and syllables follows the lists', not a flat pick over 2–12.
-/// Every word in `BANDS`, in band order.
-static LISTED: LazyLock<Vec<&'static str>> = LazyLock::new(|| BANDS.iter().flatten().copied().collect());
+/// of lengths and syllables follows the headwords'. The real words beside
+/// a made-up one are headwords drawn by band, and the listed forms are
+/// half inflections that skew long — a 3–5-letter word is about twice as
+/// common among headwords as among the forms — so drawing from the forms
+/// made short words several times rarer than the learner's eye expects.
+/// Every headword in `BANDS` of three letters and up, in band order — no
+/// two-letter word. A two-letter candidate the join can build is a vowel
+/// head on a consonant tail (*a* + *x*), and every such join is refused —
+/// itself real (*ax*, *ox*) or one change from a common word (*af* beside
+/// *at*) — so the band could be drawn all day and yield nothing, and
+/// drawing it would only burn retries;
+/// `every_two_letter_join_is_refused` holds that line.
+static LISTED: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    BANDS
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|word| word.len() >= 3 && headword_level(word).is_some())
+        .collect()
+});
 
 /// The vowel letters, for counting vowel runs (a cheap stand-in for
 /// syllables) and for refusing a word with no vowel at all.
@@ -72,7 +93,7 @@ const VOWEL_LETTERS: &[u8] = b"aeiouy";
 /// without catching those.
 const OFFENSIVE: &[&str] = &[
     "arse", "assb", "assh", "assw", "boob", "cock", "crap", "cunt", "dick", "fagg", "fuck", "jizz", "kike", "nigg",
-    "rape", "shit", "slut", "spic", "tits", "twat", "wank", "fag", "coon", "wog", "tard", "fuc", "nig", "dik",
+    "rape", "shit", "slut", "spic", "tits", "twat", "wank", "fag", "coon", "wog", "tard", "fuc", "nig", "dik", "clit",
 ];
 
 /// A made-up word must not be a word — by the dictionary list or the
@@ -118,7 +139,22 @@ pub fn is_refused(word: &str) -> bool {
 /// `listed_level`, so the lists' own forms do the work and `COMMON` and
 /// `one_change_apart` are not needed. Replaces a scan of every listed word
 /// (15,779 of them) with about 300 lookups for a ten-letter candidate.
+///
+/// A word of four letters or fewer is refused only near a *common* word —
+/// A1 or A2, what #16 asks for ("one letter from a common word"). The
+/// dictionary is dense at the bottom: every three-letter string is one
+/// change from some listed word, so the check at every level left no
+/// three-letter candidate alive, and 9,000 words held none. Near a common
+/// word a short candidate still reads as that word (*batn* beside *bath*),
+/// which is what the refusal is for; near a rare one there is nothing a
+/// learner would take it for. Longer words are refused near any listed
+/// word, where candidates are plenty.
 fn one_change_from_a_listed_word(word: &str) -> bool {
+    let common_only = word.len() <= 4;
+    let near = |variant: &str| match listed_level(variant) {
+        Some(level) => !common_only || level <= Level::A2,
+        None => false,
+    };
     let letters: Vec<char> = word.chars().collect();
     let len = letters.len();
     // One letter replaced: *tabel* → *table*.
@@ -129,7 +165,7 @@ fn one_change_from_a_listed_word(word: &str) -> bool {
                 continue;
             }
             variant[at] = c;
-            if listed_level(&variant.iter().collect::<String>()).is_some() {
+            if near(&variant.iter().collect::<String>()) {
                 return true;
             }
         }
@@ -139,7 +175,7 @@ fn one_change_from_a_listed_word(word: &str) -> bool {
         for c in 'a'..='z' {
             let mut variant = letters.clone();
             variant.insert(at, c);
-            if listed_level(&variant.iter().collect::<String>()).is_some() {
+            if near(&variant.iter().collect::<String>()) {
                 return true;
             }
         }
@@ -148,7 +184,7 @@ fn one_change_from_a_listed_word(word: &str) -> bool {
     for at in 0..len {
         let mut variant = letters.clone();
         variant.remove(at);
-        if listed_level(&variant.iter().collect::<String>()).is_some() {
+        if near(&variant.iter().collect::<String>()) {
             return true;
         }
     }
@@ -159,7 +195,7 @@ fn one_change_from_a_listed_word(word: &str) -> bool {
         }
         let mut variant = letters.clone();
         variant.swap(at, at + 1);
-        if listed_level(&variant.iter().collect::<String>()).is_some() {
+        if near(&variant.iter().collect::<String>()) {
             return true;
         }
     }
@@ -222,7 +258,7 @@ fn chunks(word: &str) -> Vec<&str> {
 /// filter (length, syllables, real, listed, one-change, base forms,
 /// vowel-less, offensive); here only the duplicate check remains, so the
 /// output's length and syllable spread follows the source words' — the
-/// listed words' — not whichever band happens to pass.
+/// listed headwords' — not whichever band happens to pass.
 pub fn made_up_words(n: usize, seed: u64) -> Vec<String> {
     if n == 0 {
         return Vec::new();
@@ -249,24 +285,25 @@ pub fn made_up_words(n: usize, seed: u64) -> Vec<String> {
 }
 
 /// One made-up candidate, fully filtered, in the order the seed gives it.
-/// Pick a source word by real-word weight (a random listed word), so its
-/// length is the band and its vowel runs are the syllable count to match;
-/// pick two words of that band; find a split of `a`'s chunks (a head) and
-/// a split of `b`'s chunks (a tail) whose lengths add up to the band's
-/// length, each cut at a chunk boundary; keep the candidate only when its
-/// vowel runs are within one of the source's and it passes `is_refused`.
-/// Returning a fully filtered word (not just length- and syllable-matched)
-/// keeps the output's spread on the source words' spread: when `is_refused`
-/// was in the caller, a refused candidate threw the band away and the
-/// caller drew a new source word, so short bands (four letters, where the
-/// one-change refusal passes only ~2% of candidates) all but vanished.
+/// Pick a source word by real-word weight (a random listed headword), so
+/// its length is the band and its vowel runs are the syllable count to
+/// match; pick two words of that band; find a split of `a`'s chunks (a
+/// head) and a split of `b`'s chunks (a tail) whose lengths add up to the
+/// band's length, each cut at a chunk boundary; keep the candidate only
+/// when its vowel runs are within one of the source's (exact when the
+/// source has one run) and it passes `is_refused`. Returning a fully
+/// filtered word (not just length- and syllable-matched) keeps the
+/// output's spread on the source words' spread: when `is_refused` was in
+/// the caller, a refused candidate threw the band away and the caller drew
+/// a new source word, so short bands (four letters, where the one-change
+/// refusal passes only a fiftieth of candidates) all but vanished.
 ///
-/// Short bands whose every candidate is one change from a listed word
-/// (two- and three-letter words, where the dictionary is dense) yield
-/// nothing: the retries run out and `None` is returned, the caller draws
-/// another source word, and those bands are ~2% of the listed words — a
-/// shortfall the spread test's tolerance covers, and honest about what the
-/// one-change refusal does.
+/// The two-letter band is never drawn: `LISTED` holds no two-letter
+/// headwords, because a two-letter join — a vowel head on a consonant
+/// tail, all the band can build — is always itself a real word or one
+/// change from a common one. The shortest band a source word can ask for
+/// is three letters, and the spread test compares three letters and up,
+/// stated rather than hidden.
 fn candidate(seed: &mut Seed) -> Option<String> {
     let total = LISTED.len() as u64;
     if total == 0 {
@@ -279,7 +316,15 @@ fn candidate(seed: &mut Seed) -> Option<String> {
     if band.len() < 2 {
         return None;
     }
-    for _ in 0..100 {
+    // Short bands sit where the dictionary is dense: over the review
+    // harness, a three-letter draw succeeded about one time in four at a
+    // hundred retries — leaving the band at a quarter of the headwords'
+    // share — and about seven times in ten at a thousand. The work per
+    // accepted word is about one over the pass rate either way; it just
+    // sits in one attempt instead of being spread across redraws. Longer
+    // bands pass often enough that a hundred retries almost never bind.
+    let tries = if band_len <= 4 { 1_000 } else { 100 };
+    for _ in 0..tries {
         let a = band[(seed.next() % band.len() as u64) as usize];
         let b = band[(seed.next() % band.len() as u64) as usize];
         if a == b {
@@ -315,10 +360,20 @@ fn candidate(seed: &mut Seed) -> Option<String> {
         let word: String = format!("{head}{tail}");
         // The length is the band's by construction; the syllable count
         // (vowel runs) must be within one of the source's, so the output's
-        // spread of syllables follows the lists'. Within one, not exact,
-        // so enough candidates pass.
+        // spread of syllables follows the headwords'. Within one, not
+        // exact, so enough candidates pass — except when the source has
+        // one run: then the candidate must have one too. A one-run source
+        // that takes a two-run candidate halved the one-run words in the
+        // output; a one-run word is one join away (a head's vowel run, a
+        // consonant tail: *bla* + *nk*), so exact costs little there. Two
+        // runs and up stay within one, where the shares follow anyway.
         let runs = vowel_runs(&word) as isize;
-        if (runs - source_runs as isize).abs() > 1 {
+        let too_far = if source_runs == 1 {
+            runs != 1
+        } else {
+            (runs - source_runs as isize).abs() > 1
+        };
+        if too_far {
             continue;
         }
         // The full refusal check: real, listed, one change from a listed
@@ -375,6 +430,39 @@ mod tests {
     }
 
     #[test]
+    fn a_short_word_is_refused_only_near_a_common_word() {
+        assert!(is_refused("batn")); // one change from *bath*, A2
+        assert!(is_refused("catt")); // one change from *cats*, A1
+        assert!(!is_refused("zuko")); // no common word one change away
+    }
+
+    /// The two-letter band can build only a vowel head on a consonant tail
+    /// (*a* + *x*), and every such join is refused — itself a real word
+    /// (*ax*, *ox*) or one change from a common one (*af* beside *at*, *ip*
+    /// beside *it*). This is why `LISTED` holds no two-letter headwords and
+    /// why the length-spread test starts at three letters: the band could
+    /// be drawn all day and yield nothing. Strings the join cannot build
+    /// (*ej*) do survive the refusal, but no candidate is ever one of them.
+    #[test]
+    fn every_two_letter_join_is_refused() {
+        let mut heads = Vec::new();
+        let mut tails = Vec::new();
+        for word in BANDS[2].iter() {
+            let cs = chunks(word);
+            if cs.len() >= 2 {
+                heads.push(cs[0]);
+                tails.push(cs[cs.len() - 1]);
+            }
+        }
+        for head in &heads {
+            for tail in &tails {
+                let word = format!("{head}{tail}");
+                assert!(is_refused(&word), "{word} survives the refusal");
+            }
+        }
+    }
+
+    #[test]
     fn bands_hold_only_listed_words() {
         for band in BANDS.iter().skip(2).take(11) {
             for word in band {
@@ -397,12 +485,17 @@ mod tests {
         }
     }
 
-    /// The output's length spread follows the listed words', band by band,
-    /// so length gives nothing away. Each length's share of the output is
-    /// within five percentage points of its share of `LISTED`; with 1,800
-    /// words over six seeds, the variance is small. The old test only
-    /// checked 2–12, which the generator already guaranteed, so it could
-    /// not fail.
+    /// The output's length spread follows the listed headwords', band by
+    /// band, so length gives nothing away. Each length's share of the
+    /// output is within half of its own size of its share of `LISTED` —
+    /// relative, not absolute, so a band can't vanish without failing: an
+    /// absolute five points passed while the three-letter band sat at zero
+    /// over 9,000 words. Two letters are not compared, because `LISTED`
+    /// holds no two-letter headwords — every join the two-letter band can
+    /// build is itself real or one change from a common word
+    /// (`every_two_letter_join_is_refused`) — so the shortest source band
+    /// is three letters. With 1,800 words over six seeds, the variance is
+    /// small.
     #[test]
     fn lengths_follow_the_lists_spread() {
         let mut listed = [0usize; 13];
@@ -416,23 +509,27 @@ mod tests {
             made[word.len()] += 1;
         }
         let made_total = words.len() as f64;
-        for len in 2..=12 {
+        for len in 3..=12 {
             let listed_share = listed[len] as f64 / listed_total;
             let made_share = made[len] as f64 / made_total;
             let listed_pct = listed_share * 100.0;
             let made_pct = made_share * 100.0;
             assert!(
-                (made_share - listed_share).abs() <= 0.05,
-                "length {len}: made-up {made_pct:.0}% vs listed {listed_pct:.0}%"
+                (made_share - listed_share).abs() <= listed_share / 2.0,
+                "length {len}: made-up {made_pct:.1}% vs headwords {listed_pct:.1}%"
             );
         }
     }
 
     /// The output's syllable spread (vowel runs, a cheap stand-in) follows
-    /// the listed words', so syllable count gives nothing away either.
+    /// the listed headwords', so syllable count gives nothing away either.
     /// Each run count's share of the output is within eight percentage
     /// points of its share of `LISTED`; the wider tolerance covers the
-    /// ±1-run acceptance in `candidate`.
+    /// ±1-run acceptance in `candidate` for sources of two runs and up — a
+    /// two-run source may take a one-run or three-run candidate, which
+    /// lifts the one-run share and dips the two-run. A one-run source
+    /// takes a one-run candidate exactly, so the one-run words it asks for
+    /// are always there.
     #[test]
     fn syllables_follow_the_lists_spread() {
         let mut listed = [0usize; 8];
@@ -455,7 +552,7 @@ mod tests {
             let made_pct = made_share * 100.0;
             assert!(
                 (made_share - listed_share).abs() <= 0.08,
-                "runs {runs}: made-up {made_pct:.0}% vs listed {listed_pct:.0}%"
+                "runs {runs}: made-up {made_pct:.1}% vs headwords {listed_pct:.1}%"
             );
         }
     }
