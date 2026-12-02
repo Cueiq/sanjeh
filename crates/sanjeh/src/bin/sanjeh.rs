@@ -10,6 +10,7 @@
 //! sanjeh line features <items.jsonl>                  each item's features, for fitting a model
 //! sanjeh line measure  <lines.jsonl> [--model <file>]  each line measured
 //! sanjeh line bench    <items.jsonl> [--model <file>] [--split fit|test|all]
+//! sanjeh placement check <bank-directory>            check a placement item bank
 //! sanjeh line hear     <clips.wav...> [--model <file>] decode audio clips using whisper
 //! ```
 //!
@@ -25,6 +26,7 @@ use sanjeh::connected::{melted, melts};
 use sanjeh::levels::Level;
 use sanjeh::levels::word_level;
 use sanjeh::line::{LineInput, LineModel, Reason, Skill, SkillMeasure, WhyNot, facts, measure};
+use sanjeh::placement::item_bank::{ItemBankValidationIssue, Skill as PlacementSkill, check_item_bank};
 use sanjeh::{Accent, Pronounced, pronounce, readings};
 
 fn main() -> ExitCode {
@@ -62,6 +64,101 @@ fn read_items(path: &str) -> Result<Vec<Item>, String> {
         .enumerate()
         .map(|(at, l)| serde_json::from_str(l).map_err(|e| format!("{path}:{}: {e}", at + 1)))
         .collect()
+}
+
+/// Checks a placement item bank and prints its report.
+fn check_placement_bank(path: &str) -> Result<(), String> {
+    let check_report = check_item_bank(path).map_err(|error| error.to_string())?;
+
+    let report = &check_report.item_report;
+
+    println!("Placement item bank check");
+    println!("Bank: {path}");
+
+    println!(
+        "card.md: {}",
+        if check_report.card_exists {
+            "found and readable"
+        } else {
+            "missing or unreadable"
+        }
+    );
+
+    println!("\nTotal items: {}", report.total_items);
+
+    println!("\nBy skill:");
+
+    for (skill, label) in [
+        (PlacementSkill::Ear, "Ear"),
+        (PlacementSkill::Mouth, "Mouth"),
+        (PlacementSkill::Vocabulary, "Vocabulary"),
+    ] {
+        let count = report.skill_counts.get(&skill).copied().unwrap_or(0);
+
+        println!("  {label:<12} {count}");
+    }
+
+    println!("\nBy difficulty:");
+
+    for level in Level::ALL {
+        let count = report.difficulty_counts.get(&level).copied().unwrap_or(0);
+
+        println!("  {level:?}: {count}");
+    }
+
+    let is_valid = check_report.is_valid();
+
+    if is_valid {
+        println!("\nIssues: none");
+    } else {
+        println!("\nIssues:");
+
+        if !check_report.card_exists {
+            println!("  [ERROR] card.md is missing or unreadable");
+        }
+
+        for issue in &report.issues {
+            let message = match issue {
+                ItemBankValidationIssue::MissingLicence { item_id } => {
+                    format!("missing licence: {item_id}")
+                }
+
+                ItemBankValidationIssue::DuplicateId { item_id } => {
+                    format!("duplicate ID: {item_id}")
+                }
+
+                ItemBankValidationIssue::EmptyContent { item_id } => {
+                    format!("empty content: {item_id}")
+                }
+
+                ItemBankValidationIssue::MissingWordLabel { item_id } => {
+                    format!("missing word label: {item_id}")
+                }
+
+                ItemBankValidationIssue::MissingAudioReference { item_id } => {
+                    format!("missing audio reference: {item_id}")
+                }
+
+                ItemBankValidationIssue::InvalidDifficulty { item_id } => {
+                    format!("invalid difficulty: {item_id}")
+                }
+
+                ItemBankValidationIssue::MissingAudio { item_id, path } => {
+                    format!("missing or unreadable audio for {item_id}: {path}")
+                }
+            };
+
+            println!("  [ERROR] {message}");
+        }
+    }
+
+    println!("\nResult: {}", if is_valid { "VALID" } else { "INVALID" });
+
+    if is_valid {
+        Ok(())
+    } else {
+        Err("placement item bank check failed".to_string())
+    }
 }
 
 /// The model `--model` names, or the default.
@@ -177,6 +274,15 @@ fn run(args: &[String]) -> Result<(), String> {
             for melt in found {
                 println!("  {:<13} {}", melt.rule, melt.sound);
             }
+            return Ok(());
+        }
+        Some("placement") if args.get(1).map(String::as_str) == Some("check") => {
+            if args.len() != 3 {
+                return Err("usage: sanjeh placement check <bank-directory>".into());
+            }
+
+            check_placement_bank(&args[2])?;
+
             return Ok(());
         }
         Some("line") if args.get(1).map(String::as_str) == Some("show") => {
@@ -318,7 +424,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {}
     }
-    let usage = "usage: sanjeh (pronounce | melts | level | alike) …, or sanjeh line (features|measure|bench) <file.jsonl | -> [--model <file>] [--split fit|test|all], or sanjeh line hear <clips.wav...> [--model <file>]";
+    let usage = "usage: sanjeh (pronounce | melts | level | alike) …, sanjeh placement check <bank-directory>, or sanjeh line (features|measure|bench) <file.jsonl | -> [--model <file>] [--split fit|test|all], or sanjeh line hear <clips.wav...> [--model <file>]";
     let (Some("line"), Some(command), Some(path)) = (
         args.first().map(String::as_str),
         args.get(1).map(String::as_str),

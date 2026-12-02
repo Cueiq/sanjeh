@@ -3,7 +3,9 @@
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
-    io::BufRead,
+    fs::{self, File},
+    io::{self, BufRead, BufReader, Read},
+    path::{Path, PathBuf},
 };
 
 use crate::levels::Level;
@@ -81,6 +83,51 @@ impl std::error::Error for ItemBankParseError {
     }
 }
 
+/// The result of checking a placement item bank directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemBankCheckReport {
+    pub item_report: ItemBankReport,
+    pub card_exists: bool,
+}
+
+impl ItemBankCheckReport {
+    /// Whether the bank passed all checks.
+    pub fn is_valid(&self) -> bool {
+        self.card_exists && self.item_report.issues.is_empty()
+    }
+}
+
+/// Errors that prevent an item bank from being checked.
+#[derive(Debug)]
+pub enum ItemBankCheckError {
+    Io { path: PathBuf, source: io::Error },
+
+    Parse(ItemBankParseError),
+}
+
+impl std::fmt::Display for ItemBankCheckError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io { path, source } => {
+                write!(formatter, "{}: {source}", path.display())
+            }
+
+            Self::Parse(source) => {
+                write!(formatter, "{source}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ItemBankCheckError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io { source, .. } => Some(source),
+            Self::Parse(source) => Some(source),
+        }
+    }
+}
+
 /// A problem found while checking an item bank.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ItemBankValidationIssue {
@@ -95,6 +142,8 @@ pub enum ItemBankValidationIssue {
     MissingAudioReference { item_id: String },
 
     InvalidDifficulty { item_id: String },
+
+    MissingAudio { item_id: String, path: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,6 +250,90 @@ pub fn validate_items(items: &[Item]) -> ItemBankReport {
     report
 }
 
+/// Checks a placement item bank directory.
+///
+/// The directory must contain an `items.jsonl` file.
+/// A readable `card.md` is also required.
+pub fn check_item_bank(directory: impl AsRef<Path>) -> Result<ItemBankCheckReport, ItemBankCheckError> {
+    let directory = directory.as_ref();
+
+    // Check whether card.md exists and can be read as UTF-8.
+    let card_path = directory.join("card.md");
+
+    let card_exists = match fs::read_to_string(&card_path) {
+        Ok(_) => true,
+
+        Err(source) if source.kind() == io::ErrorKind::NotFound => false,
+
+        Err(source) => {
+            return Err(ItemBankCheckError::Io {
+                path: card_path,
+                source,
+            });
+        }
+    };
+
+    // Open and parse items.jsonl.
+    let items_path = directory.join("items.jsonl");
+
+    let items_file = File::open(&items_path).map_err(|source| ItemBankCheckError::Io {
+        path: items_path,
+        source,
+    })?;
+
+    let items = parse_items_jsonl(BufReader::new(items_file)).map_err(ItemBankCheckError::Parse)?;
+
+    // Run the existing item-level validation.
+    let mut item_report = validate_items(&items);
+
+    // Check every audio file that an item references.
+    for item in &items {
+        let Some(audio_reference) = item.content.audio.as_deref().filter(|path| !path.trim().is_empty()) else {
+            continue;
+        };
+
+        let audio_path = directory.join(audio_reference);
+
+        let audio_is_readable = match File::open(&audio_path) {
+            Ok(mut file) => {
+                let mut first_byte = [0_u8; 1];
+
+                match file.read(&mut first_byte) {
+                    Ok(bytes_read) => bytes_read > 0,
+
+                    Err(source) => {
+                        return Err(ItemBankCheckError::Io {
+                            path: audio_path,
+                            source,
+                        });
+                    }
+                }
+            }
+
+            Err(source) if source.kind() == io::ErrorKind::NotFound => false,
+
+            Err(source) => {
+                return Err(ItemBankCheckError::Io {
+                    path: audio_path,
+                    source,
+                });
+            }
+        };
+
+        if !audio_is_readable {
+            item_report.issues.push(ItemBankValidationIssue::MissingAudio {
+                item_id: item.id.clone(),
+                path: audio_reference.to_string(),
+            });
+        }
+    }
+
+    Ok(ItemBankCheckReport {
+        item_report,
+        card_exists,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,6 +377,79 @@ mod tests {
             source: "Test".to_string(),
             licence: "CC0".to_string(),
         }
+    }
+
+    fn temporary_bank_directory() -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+
+        let directory = std::env::temp_dir().join(format!(
+            "sanjeh-placement-bank-{}-{}",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed),
+        ));
+
+        std::fs::create_dir_all(&directory).unwrap();
+
+        directory
+    }
+
+    #[test]
+    fn check_item_bank_accepts_readable_bank() {
+        let directory = temporary_bank_directory();
+
+        std::fs::create_dir_all(directory.join("cv")).unwrap();
+
+        std::fs::write(directory.join("card.md"), "# Test placement bank\n").unwrap();
+
+        std::fs::write(directory.join("items.jsonl"), valid_item_json("item-1")).unwrap();
+
+        std::fs::write(directory.join("cv/0412.mp3"), b"test audio data").unwrap();
+
+        let report = check_item_bank(&directory).unwrap();
+
+        assert!(report.card_exists);
+        assert!(report.is_valid());
+        assert_eq!(report.item_report.total_items, 1);
+        assert!(report.item_report.issues.is_empty());
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn check_item_bank_reports_missing_card_and_audio() {
+        let directory = temporary_bank_directory();
+
+        std::fs::write(directory.join("items.jsonl"), valid_item_json("item-1")).unwrap();
+
+        let report = check_item_bank(&directory).unwrap();
+
+        assert!(!report.card_exists);
+        assert!(!report.is_valid());
+
+        assert!(
+            report
+                .item_report
+                .issues
+                .contains(&ItemBankValidationIssue::MissingAudio {
+                    item_id: "item-1".to_string(),
+                    path: "cv/0412.mp3".to_string(),
+                })
+        );
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn check_item_bank_reports_missing_items_file() {
+        let directory = temporary_bank_directory();
+
+        let result = check_item_bank(&directory);
+
+        assert!(matches!(result, Err(ItemBankCheckError::Io { .. })));
+
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
