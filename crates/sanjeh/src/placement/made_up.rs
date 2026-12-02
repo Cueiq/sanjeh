@@ -72,7 +72,7 @@ const VOWEL_LETTERS: &[u8] = b"aeiouy";
 /// without catching those.
 const OFFENSIVE: &[&str] = &[
     "arse", "assb", "assh", "assw", "boob", "cock", "crap", "cunt", "dick", "fagg", "fuck", "jizz", "kike", "nigg",
-    "rape", "shit", "slut", "spic", "tits", "twat", "wank", "fag", "coon", "wog", "tard", "fuc",
+    "rape", "shit", "slut", "spic", "tits", "twat", "wank", "fag", "coon", "wog", "tard", "fuc", "nig", "dik",
 ];
 
 /// A made-up word must not be a word — by the dictionary list or the
