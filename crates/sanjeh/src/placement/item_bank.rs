@@ -277,11 +277,17 @@ pub fn check_item_bank(directory: impl AsRef<Path>) -> Result<ItemBankCheckRepor
     let items_path = directory.join("items.jsonl");
 
     let items_file = File::open(&items_path).map_err(|source| ItemBankCheckError::Io {
-        path: items_path,
+        path: items_path.clone(),
         source,
     })?;
 
-    let items = parse_items_jsonl(BufReader::new(items_file)).map_err(ItemBankCheckError::Parse)?;
+    let items = parse_items_jsonl(BufReader::new(items_file)).map_err(|error| match error {
+        ItemBankParseError::Io(source) => ItemBankCheckError::Io {
+            path: items_path.clone(),
+            source,
+        },
+        parse_error => ItemBankCheckError::Parse(parse_error),
+    })?;
 
     // Run the existing item-level validation.
     let mut item_report = validate_items(&items);
@@ -448,6 +454,24 @@ mod tests {
         let result = check_item_bank(&directory);
 
         assert!(matches!(result, Err(ItemBankCheckError::Io { .. })));
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn check_item_bank_reports_items_read_error_with_path() {
+        let directory = temporary_bank_directory();
+        let items_path = directory.join("items.jsonl");
+
+        std::fs::write(&items_path, [0xFF]).unwrap();
+
+        let result = check_item_bank(&directory);
+
+        assert!(matches!(
+            result,
+            Err(ItemBankCheckError::Io { path, source })
+                if path == items_path && source.kind() == io::ErrorKind::InvalidData
+        ));
 
         std::fs::remove_dir_all(directory).unwrap();
     }

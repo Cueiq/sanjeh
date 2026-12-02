@@ -80,7 +80,7 @@ fn check_placement_bank(path: &str) -> Result<(), String> {
         if check_report.card_exists {
             "found and readable"
         } else {
-            "missing or unreadable"
+            "missing"
         }
     );
 
@@ -114,7 +114,7 @@ fn check_placement_bank(path: &str) -> Result<(), String> {
         println!("\nIssues:");
 
         if !check_report.card_exists {
-            println!("  [ERROR] card.md is missing or unreadable");
+            println!("  [ERROR] card.md is missing");
         }
 
         for issue in &report.issues {
