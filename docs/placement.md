@@ -154,7 +154,7 @@ The fields are:
 | `content.is_word` | optional boolean | For `yes-no` items, whether the text is a real English word. |
 | `words` | unsigned integer (`u32`) | The number of words on which the answer is scored. |
 | `difficulty` | number (`f64`) | The item's difficulty on the scale A1 = 1 through C2 = 6. |
-| `discrimination` | number (`f64`) | The item's discrimination parameter, *a*, in the two-parameter logistic model. |
+| `discrimination` | number (`f64`) | The item's finite, positive discrimination parameter, *a*, in the two-parameter logistic model. |
 | `calibrated` | boolean | Whether the difficulty comes from learners' answers (`true`) or is a starting estimate (`false`). |
 | `source` | string | Where the item content came from. |
 | `licence` | string | The licence under which the content may be used. |
@@ -259,6 +259,7 @@ It reports these problems:
 - A missing audio reference on a `dictation` item.
 - Missing or empty referenced audio files.
 - Non-finite difficulty values or difficulty outside 1.0–6.0.
+- Non-finite or non-positive discrimination values.
 - A missing `card.md` file.
 
 If `items.jsonl` is missing or cannot be read, the check stops with

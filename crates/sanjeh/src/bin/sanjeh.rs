@@ -143,6 +143,10 @@ fn check_placement_bank(path: &str) -> Result<(), String> {
                     format!("invalid difficulty: {item_id}")
                 }
 
+                ItemBankValidationIssue::InvalidDiscrimination { item_id } => {
+                    format!("invalid discrimination: {item_id}")
+                }
+
                 ItemBankValidationIssue::MissingAudio { item_id, path } => {
                     format!("missing or unreadable audio for {item_id}: {path}")
                 }

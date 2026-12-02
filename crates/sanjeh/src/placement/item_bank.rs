@@ -143,6 +143,8 @@ pub enum ItemBankValidationIssue {
 
     InvalidDifficulty { item_id: String },
 
+    InvalidDiscrimination { item_id: String },
+
     MissingAudio { item_id: String, path: String },
 }
 
@@ -244,6 +246,13 @@ pub fn validate_items(items: &[Item]) -> ItemBankReport {
             let level = Level::of_rank(item.difficulty);
 
             *report.difficulty_counts.entry(level).or_insert(0) += 1;
+        }
+
+        // Discrimination must be finite and positive.
+        if !item.discrimination.is_finite() || item.discrimination <= 0.0 {
+            report.issues.push(ItemBankValidationIssue::InvalidDiscrimination {
+                item_id: item.id.clone(),
+            });
         }
     }
 
@@ -723,6 +732,30 @@ mod tests {
         let valid_difficulty_count: usize = report.difficulty_counts.values().sum();
 
         assert_eq!(valid_difficulty_count, 0);
+    }
+
+    #[test]
+    fn validate_items_reports_invalid_discrimination() {
+        let mut zero_discrimination = make_test_item("item-zero", Skill::Mouth, Task::Say, 3.0);
+        zero_discrimination.discrimination = 0.0;
+
+        let mut negative_discrimination = make_test_item("item-negative", Skill::Mouth, Task::Say, 3.0);
+        negative_discrimination.discrimination = -1.0;
+
+        let mut non_finite_discrimination = make_test_item("item-nan", Skill::Mouth, Task::Say, 3.0);
+        non_finite_discrimination.discrimination = f64::NAN;
+
+        let items = vec![zero_discrimination, negative_discrimination, non_finite_discrimination];
+
+        let report = validate_items(&items);
+
+        let invalid_count = report
+            .issues
+            .iter()
+            .filter(|issue| matches!(issue, ItemBankValidationIssue::InvalidDiscrimination { .. }))
+            .count();
+
+        assert_eq!(invalid_count, 3);
     }
 
     #[test]
