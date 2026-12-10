@@ -8,6 +8,8 @@ use crate::line::HeardWord;
 use std::path::Path;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
+type TokenWithTimestamps<'a> = (&'a [u8], f32, Option<u32>, Option<u32>);
+
 /// A loaded Whisper model ready to transcribe audio.
 pub struct WhisperModel {
     ctx: WhisperContext,
@@ -46,6 +48,7 @@ impl WhisperModel {
         params.set_print_timestamps(false);
         params.set_initial_prompt("");
         params.set_suppress_nst(true);
+        params.set_token_timestamps(true);
 
         state
             .full(params, audio_samples)
@@ -62,15 +65,29 @@ impl WhisperModel {
                         if let Ok(token_bytes) = token.to_bytes() {
                             let bytes = token_bytes.to_vec();
                             let prob = token.token_probability();
-                            all_tokens_owned.push((bytes, prob));
+                            let token_data = token.token_data();
+
+                            let start_ms = u32::try_from(token_data.t0)
+                                .ok()
+                                .and_then(|timestamp| timestamp.checked_mul(10));
+
+                            let end_ms = u32::try_from(token_data.t1)
+                                .ok()
+                                .and_then(|timestamp| timestamp.checked_mul(10));
+
+                            all_tokens_owned.push((bytes, prob, start_ms, end_ms));
                         }
                     }
                 }
             }
         }
 
-        let token_refs: Vec<(&[u8], f32)> = all_tokens_owned.iter().map(|(b, p)| (b.as_slice(), *p)).collect();
-        Ok(tokens_to_words(&token_refs))
+        let token_refs: Vec<TokenWithTimestamps<'_>> = all_tokens_owned
+            .iter()
+            .map(|(bytes, probability, start_ms, end_ms)| (bytes.as_slice(), *probability, *start_ms, *end_ms))
+            .collect();
+
+        Ok(tokens_to_words_with_timestamps(&token_refs))
     }
 }
 
@@ -80,60 +97,91 @@ impl WhisperModel {
 /// is the minimum probability of its constituent alphanumeric tokens (ignoring the
 /// probabilities of standalone punctuation tokens or Whisper special tokens).
 pub fn tokens_to_words(tokens: &[(&[u8], f32)]) -> Vec<HeardWord> {
+    let tokens_with_timestamps: Vec<_> = tokens
+        .iter()
+        .map(|(bytes, probability)| (*bytes, *probability, None, None))
+        .collect();
+
+    tokens_to_words_with_timestamps(&tokens_with_timestamps)
+}
+
+fn tokens_to_words_with_timestamps(tokens: &[TokenWithTimestamps<'_>]) -> Vec<HeardWord> {
     let mut words = Vec::new();
     let mut current_bytes = Vec::new();
     let mut current_p = f32::MAX;
     let mut has_alphanumeric_tokens = false;
+    let mut current_start_ms = None;
+    let mut current_end_ms = None;
 
-    for (bytes, p) in tokens {
+    for (bytes, probability, start_ms, end_ms) in tokens {
         let bytes = *bytes;
-        let p = *p;
+        let probability = *probability;
 
-        // Skip Whisper's special tokens
         if bytes.starts_with(b"[_") || bytes.starts_with(b"<|") {
             continue;
         }
 
-        if bytes.starts_with(b" ") {
+        let token_bytes = if bytes.starts_with(b" ") {
             if !current_bytes.is_empty() {
-                let word_str = String::from_utf8_lossy(&current_bytes).into_owned();
                 words.push(HeardWord {
-                    word: word_str,
-                    p: if !has_alphanumeric_tokens {
-                        None
-                    } else {
+                    word: String::from_utf8_lossy(&current_bytes).into_owned(),
+                    p: if has_alphanumeric_tokens {
                         Some(current_p as f64)
+                    } else {
+                        None
                     },
+                    start_ms: current_start_ms,
+                    end_ms: current_end_ms,
                 });
             }
-            current_bytes.clear();
-            let mut i = 0;
-            while i < bytes.len() && bytes[i] == b' ' {
-                i += 1;
-            }
-            current_bytes.extend_from_slice(&bytes[i..]);
 
+            current_bytes.clear();
             current_p = f32::MAX;
             has_alphanumeric_tokens = false;
+            current_start_ms = None;
+            current_end_ms = None;
+
+            let mut first_non_space = 0;
+            while first_non_space < bytes.len() && bytes[first_non_space] == b' ' {
+                first_non_space += 1;
+            }
+
+            &bytes[first_non_space..]
         } else {
-            current_bytes.extend_from_slice(bytes);
+            bytes
+        };
+
+        current_bytes.extend_from_slice(token_bytes);
+
+        if !token_bytes.is_empty() {
+            if current_start_ms.is_none() {
+                current_start_ms = *start_ms;
+            }
+
+            if end_ms.is_some() {
+                current_end_ms = *end_ms;
+            }
         }
 
-        if String::from_utf8_lossy(bytes).chars().any(|c| c.is_alphanumeric()) {
-            current_p = current_p.min(p);
+        if String::from_utf8_lossy(bytes)
+            .chars()
+            .any(|character| character.is_alphanumeric())
+        {
+            current_p = current_p.min(probability);
             has_alphanumeric_tokens = true;
         }
     }
 
     if !current_bytes.is_empty() {
-        let word_str = String::from_utf8_lossy(&current_bytes).into_owned();
         words.push(HeardWord {
-            word: word_str,
-            p: if !has_alphanumeric_tokens {
-                None
-            } else {
+            word: String::from_utf8_lossy(&current_bytes).into_owned(),
+            p: if has_alphanumeric_tokens {
                 Some(current_p as f64)
+            } else {
+                None
             },
+            start_ms: current_start_ms,
+            end_ms: current_end_ms,
         });
     }
 
@@ -210,5 +258,32 @@ mod tests {
 
         assert_eq!(words[3].word, "Museum,");
         assert_eq!(words[3].p, Some(0.95_f32 as f64));
+
+        assert!(words.iter().all(|word| word.start_ms.is_none()));
+        assert!(words.iter().all(|word| word.end_ms.is_none()));
+    }
+
+    #[test]
+    fn tokens_are_grouped_into_words_with_timestamps() {
+        let tokens: Vec<TokenWithTimestamps<'_>> = vec![
+            (b" hel", 0.9, Some(100), Some(120)),
+            (b"lo", 0.8, Some(120), Some(140)),
+            (b" world", 0.95, Some(150), Some(170)),
+            (b"!", 0.2, Some(170), Some(180)),
+        ];
+
+        let words = tokens_to_words_with_timestamps(&tokens);
+
+        assert_eq!(words.len(), 2);
+
+        assert_eq!(words[0].word, "hello");
+        assert_eq!(words[0].p, Some(0.8_f32 as f64));
+        assert_eq!(words[0].start_ms, Some(100));
+        assert_eq!(words[0].end_ms, Some(140));
+
+        assert_eq!(words[1].word, "world!");
+        assert_eq!(words[1].p, Some(0.95_f32 as f64));
+        assert_eq!(words[1].start_ms, Some(150));
+        assert_eq!(words[1].end_ms, Some(180));
     }
 }
