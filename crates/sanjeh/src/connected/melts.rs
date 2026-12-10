@@ -97,6 +97,7 @@ pub fn line_words(line: &str) -> Vec<Range<usize>> {
 /// The line's words, each with its phrase: punctuation starts the next.
 fn phrased(line: &str) -> Vec<(Range<usize>, usize)> {
     let chars: Vec<(usize, char)> = line.char_indices().collect();
+    let data = connected_speech();
     let letter = |at: usize| chars.get(at).is_some_and(|(_, c)| c.is_alphanumeric());
     let mut words = Vec::new();
     let mut phrase = 0;
@@ -104,6 +105,44 @@ fn phrased(line: &str) -> Vec<(Range<usize>, usize)> {
     let mut at = 0;
     while at < chars.len() {
         let (start, c) = chars[at];
+
+        let rest = &line[start..];
+        let normalized_rest = rest.to_lowercase().replace('’', "'");
+
+        let leading_apostrophe = data
+            .fusions
+            .iter()
+            .map(|fusion| fusion.sound.as_str())
+            .chain(data.weak_forms.iter().map(|form| form.sound.as_str()))
+            .find_map(|sound| {
+                let sound = sound.to_lowercase().replace('’', "'");
+
+                if !sound.starts_with('\'') || !normalized_rest.starts_with(&sound) {
+                    return None;
+                }
+
+                let end = rest
+                    .char_indices()
+                    .nth(sound.chars().count())
+                    .map_or(line.len(), |(offset, _)| start + offset);
+
+                let next = line[end..].chars().next();
+
+                next.is_none_or(|next| !next.is_alphanumeric() && !matches!(next, '\'' | '’' | '-'))
+                    .then_some(end)
+            });
+
+        if let Some(end) = leading_apostrophe {
+            if paused && !words.is_empty() {
+                phrase += 1;
+            }
+            paused = false;
+
+            words.push((start..end, phrase));
+            at += line[start..end].chars().count();
+            continue;
+        }
+
         if c.is_alphanumeric() {
             let mut end = at + 1;
             // An apostrophe or a hyphen inside a word is part of it.

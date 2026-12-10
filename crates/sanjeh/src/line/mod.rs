@@ -13,13 +13,16 @@
 //! Beside them come the **reasons**, what makes the line hard and what makes
 //! it worth it, in a form an app can put in words.
 
+mod cue;
 mod features;
 pub mod heard;
 mod model;
+mod numbers;
 
+pub use cue::{PreparedCue, prepare_cue};
 use serde::{Deserialize, Serialize};
 
-pub use features::{Facts, Features, facts};
+pub use features::{Facts, Features, facts, validate_language};
 pub use heard::{Heard, HeardWord};
 pub use model::{LineModel, LinearModel, SkillModel};
 
@@ -28,16 +31,21 @@ use crate::levels::Level;
 
 /// A line to measure.
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(try_from = "RawLineInput")]
 pub struct LineInput {
     /// What is said, as the subtitle writes it, without its markup or the
     /// notes for the deaf (*(CHUCKLES)*, *STUART:*). A sentence that runs
     /// over two subtitles is one line.
     pub text: String,
-    /// How long it is said for.
+    /// How long the subtitle lasts, in milliseconds; used as the speech
+    /// duration when word timings are unavailable.
     pub duration_ms: u32,
     /// The accent it is said in, for its melts and sounds.
     #[serde(default = "american")]
     pub accent: Accent,
+    /// The learner's first language, for language-specific hard sounds.
+    #[serde(default)]
+    pub language: Option<String>,
     /// How many people say it: two (`- What? - Nothing.`) can't be practised.
     #[serde(default = "one")]
     pub voices: u8,
@@ -52,6 +60,43 @@ pub struct LineInput {
     /// a sentence here is still a name.
     #[serde(default)]
     pub names: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct RawLineInput {
+    text: String,
+    duration_ms: u32,
+    #[serde(default = "american")]
+    accent: Accent,
+    #[serde(default)]
+    language: Option<String>,
+    #[serde(default = "one")]
+    voices: u8,
+    #[serde(default)]
+    heard: Option<Heard>,
+    #[serde(default)]
+    entries: Vec<Entry>,
+    #[serde(default)]
+    names: Vec<String>,
+}
+
+impl TryFrom<RawLineInput> for LineInput {
+    type Error = String;
+
+    fn try_from(input: RawLineInput) -> Result<Self, Self::Error> {
+        validate_language(input.language.as_deref())?;
+
+        Ok(Self {
+            text: input.text,
+            duration_ms: input.duration_ms,
+            accent: input.accent,
+            language: input.language,
+            voices: input.voices,
+            heard: input.heard,
+            entries: input.entries,
+            names: input.names,
+        })
+    }
 }
 
 fn american() -> Accent {

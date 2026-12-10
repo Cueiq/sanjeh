@@ -22,6 +22,12 @@ pub struct HeardWord {
     pub word: String,
     #[serde(default)]
     pub p: Option<f64>,
+    /// When the word starts, in milliseconds from the beginning of the audio.
+    #[serde(default)]
+    pub start_ms: Option<u32>,
+    /// When the word ends, in milliseconds from the beginning of the audio.
+    #[serde(default)]
+    pub end_ms: Option<u32>,
 }
 
 /// What a line's words came to with the three ears.
@@ -125,26 +131,32 @@ fn close(a: &str, b: &str) -> bool {
     prev[b.len()] <= 1
 }
 
-/// For each target word, whether the hypothesis has it in its place (word
-/// edit distance). Words heard before or after the line — a neighbour's,
-/// caught in a clip's margin — cost nothing.
-pub fn heard_which(target: &[String], heard: &[String]) -> Vec<bool> {
+/// For each target word, the index of the matching hypothesis word, if any.
+/// Words heard before or after the line cost nothing.
+pub fn heard_indices(target: &[String], heard: &[String]) -> Vec<Option<usize>> {
     let (n, m) = (target.len(), heard.len());
     let mut d = vec![vec![0usize; m + 1]; n + 1];
+
     for (i, row) in d.iter_mut().enumerate() {
         row[0] = i;
     }
+
     let cost = |i: usize, j: usize| usize::from(!close(&target[i - 1], &heard[j - 1]));
+
     for i in 1..=n {
         for j in 1..=m {
             d[i][j] = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + cost(i, j));
         }
     }
+
     let mut j = (0..=m).min_by_key(|&j| d[n][j]).unwrap_or(0);
-    let (mut i, mut got) = (n, vec![false; n]);
+    let (mut i, mut matched) = (n, vec![None; n]);
+
     while i > 0 && j > 0 {
         if d[i][j] == d[i - 1][j - 1] + cost(i, j) {
-            got[i - 1] = cost(i, j) == 0;
+            if cost(i, j) == 0 {
+                matched[i - 1] = Some(j - 1);
+            }
             i -= 1;
             j -= 1;
         } else if d[i][j] == d[i - 1][j] + 1 {
@@ -153,7 +165,16 @@ pub fn heard_which(target: &[String], heard: &[String]) -> Vec<bool> {
             j -= 1;
         }
     }
-    got
+
+    matched
+}
+
+/// For each target word, whether the hypothesis has it in its place.
+pub fn heard_which(target: &[String], heard: &[String]) -> Vec<bool> {
+    heard_indices(target, heard)
+        .into_iter()
+        .map(|index| index.is_some())
+        .collect()
 }
 
 /// The line's words with the three ears. `tokens` are the line's own words;
@@ -182,7 +203,11 @@ pub fn hearing(tokens: &[String], is_name: impl Fn(usize) -> bool, heard: &Heard
     let model_words = |heard: &[HeardWord]| -> Vec<(String, Option<f64>)> {
         heard
             .iter()
-            .flat_map(|h| normal(&h.word).into_iter().map(move |w| (w, h.p)))
+            .flat_map(|h| {
+                let expanded = super::numbers::expand_numbers(&h.word);
+
+                normal(&expanded).into_iter().map(move |w| (w, h.p))
+            })
             .collect()
     };
     let tiny = model_words(&heard.tiny);
@@ -255,6 +280,8 @@ mod tests {
             .map(|w| HeardWord {
                 word: w.to_string(),
                 p: Some(0.9),
+                start_ms: None,
+                end_ms: None,
             })
             .collect()
     }
@@ -312,14 +339,13 @@ mod tests {
     }
     #[test]
     fn punctuation_and_apostrophes_at_a_words_edge_are_not_heard_as_misses() {
-        // The line's words as the measure cuts them (no apostrophe at an
-        // edge); Whisper writes `him.`, `'til`, `goin'`, `'em` and `'go'`.
         let text = "Tell him. Wait 'til tomorrow. I'm goin' home. Get 'em! He said 'go'.";
         let line: Vec<String> = crate::connected::line_words(text)
             .into_iter()
             .map(|at| text[at].to_string())
             .collect();
         let said = heard(text);
+
         let h = hearing(
             &line,
             |_| false,
@@ -331,5 +357,23 @@ mod tests {
         );
         assert_eq!((h.miss_tiny, h.miss_base, h.miss_small), (0.0, 0.0, 0.0));
         assert_eq!(normal("don't"), vec!["don't"]);
+    }
+
+    #[test]
+    fn heard_digits_match_spelled_out_numbers() {
+        let line = toks("Batman six hundred eight.");
+        let h = hearing(
+            &line,
+            |_| false,
+            &Heard {
+                tiny: heard("Batman 608"),
+                base: heard("Batman 608"),
+                small: heard("Batman 608"),
+            },
+        );
+
+        assert_eq!(h.miss_tiny, 0.0);
+        assert_eq!(h.miss_base, 0.0);
+        assert_eq!(h.miss_small, 0.0);
     }
 }
