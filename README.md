@@ -230,6 +230,20 @@ let measured = measure(&line, default_model());
 println!("{:.1} to hear, {:.1} to say", measured.ear.level, measured.mouth.level);
 ```
 
+#### Input fields
+
+`LineInput.language` is an optional language code used to select language-specific hard-sound features. Currently, only Persian (`fa`) has a hard-sound profile. Regional forms such as `fa-IR` use the `fa` profile. If `language` is omitted or `null` in JSON, it defaults to `None`, and line measurement uses the Persian profile. Unsupported language codes are rejected during JSON deserialization.
+
+When a `LineInput` is deserialized from JSON, its language is validated. If you construct a `LineInput` directly in Rust, use `validate_language(line.language.as_deref())` to validate the language explicitly.
+
+When `heard` is provided, its `tiny`, `base`, and `small` arrays contain `HeardWord` values. Each word has:
+- `word`: the recognised word.
+- `p`: optional recognition confidence.
+- `start_ms`: optional start time in milliseconds from the beginning of the audio.
+- `end_ms`: optional end time in milliseconds from the beginning of the audio.
+
+The `language`, `p`, `start_ms`, and `end_ms` fields have `#[serde(default)]`, so they may be omitted from JSON. Missing optional values are treated as `None`. These defaults do not apply to Rust struct literals: all public fields must still be provided when constructing `LineInput` or `HeardWord` directly in Rust.
+
 ### Measures to come
 
 - **A spoken try** ([#9](https://github.com/Cueiq/sanjeh/issues/9)): how
