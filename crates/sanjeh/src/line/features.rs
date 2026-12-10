@@ -238,7 +238,11 @@ fn hard_sound_profile(language: Option<&str>) -> &'static [String] {
     let language = language.unwrap_or("fa").trim().to_lowercase();
     let language = language.split('-').next().unwrap_or("fa");
 
-    HARD_SOUND_PROFILES.get(language).map(Vec::as_slice).unwrap_or(&[])
+    HARD_SOUND_PROFILES
+        .get(language)
+        .or_else(|| HARD_SOUND_PROFILES.get("fa"))
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
 }
 
 /// Checks whether a first language has a hard-sound profile.
@@ -754,5 +758,20 @@ impl Facts {
             });
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hard_sound_profile;
+
+    #[test]
+    fn unsupported_language_uses_persian_profile() {
+        assert_eq!(hard_sound_profile(Some("ar")), hard_sound_profile(Some("fa")));
+    }
+
+    #[test]
+    fn missing_language_uses_persian_profile() {
+        assert_eq!(hard_sound_profile(None), hard_sound_profile(Some("fa")));
     }
 }
