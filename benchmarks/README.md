@@ -74,14 +74,26 @@ For example:
 {"id":"listen-cv-0412","skill":"ear","task":"dictation","content":{"text":"Can I get a coffee, please?","audio":"cv/0412.mp3"},"words":6,"difficulty":3.4,"discrimination":1.0,"calibrated":false,"source":"Common Voice","licence":"CC0"}
 ```
 
-Items have a skill (`ear`, `mouth`, or `vocabulary`) and a task
-(`yes-no`, `dictation`, or `say`). Their difficulty is a finite
-number between 1.0 and 6.0, corresponding to CEFR levels A1–C2.
+Items use one of three tasks: `vocabulary`, `dictation`, or
+`shadowing`. The optional `skill` field is `ear` or `mouth`.
+Vocabulary items omit `skill`, dictation items use `ear`,
+and shadowing items use `mouth`.
+
+Uncalibrated starting difficulties must be finite and within
+1.0–6.0, the range corresponding to CEFR levels A1–C2.
+Calibrated difficulties must be finite but may extend beyond
+this range.
 
 The optional `content.audio` field refers to an audio file relative
-to the bank directory. A `dictation` item must provide an audio
-reference. A `yes-no` item must specify `content.is_word`, which
+to the bank directory. A `dictation` item must provide an audio reference.
+A `vocabulary` item must specify `content.is_word`, which
 indicates whether its text is a real English word or a made-up word.
+
+The checker rejects absolute paths and paths containing `..`.
+Missing or empty audio files are reported as missing audio.
+Files that cannot be read or are not regular files are reported
+as unreadable audio. Symbolic-link targets are not checked to
+ensure they remain inside the bank directory.
 
 See [Placement: the item bank](../docs/placement.md#the-item-bank)
 for the complete item format, field definitions, difficulty bands,
@@ -98,10 +110,10 @@ cargo run -p sanjeh -- placement check path/to/placement-bank
 The checker parses `items.jsonl`, checks that `card.md` is present
 and readable, validates the items, and checks referenced audio files.
 
-It reports item counts by skill and difficulty level, along with
-any validation issues. A successful check prints `VALID` and exits
-successfully. An invalid bank prints the detected issues and exits
-with a non-zero status.
+It reports the total item count and counts by skill, task, and
+difficulty level, along with any validation issues. A successful
+check prints `VALID` and exits successfully. An invalid bank prints
+the detected issues and exits with a non-zero status.
 
 The checker verifies that licence fields are present and non-empty,
 but does not determine whether the stated licences grant the required
