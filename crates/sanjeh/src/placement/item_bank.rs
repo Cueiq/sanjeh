@@ -1,6 +1,5 @@
 //! Item bank data types and JSONL parsing.
 
-use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
@@ -8,48 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use super::{Item, Skill, Task};
 use crate::levels::Level;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Skill {
-    Ear,
-    Mouth,
-    Vocabulary,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Task {
-    YesNo,
-    Dictation,
-    Say,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemContent {
-    pub text: String,
-
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub audio: Option<String>,
-
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub is_word: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Item {
-    pub id: String,
-    pub skill: Skill,
-    pub task: Task,
-    pub content: ItemContent,
-    pub words: u32,
-    pub difficulty: f64,
-    pub discrimination: f64,
-    pub calibrated: bool,
-    pub source: String,
-    pub licence: String,
-}
 
 /// Errors that can occur while parsing an item bank.
 #[derive(Debug)]
@@ -152,6 +111,7 @@ pub enum ItemBankValidationIssue {
 pub struct ItemBankReport {
     pub total_items: usize,
     pub skill_counts: HashMap<Skill, usize>,
+    pub task_counts: HashMap<Task, usize>,
     pub difficulty_counts: HashMap<Level, usize>,
     pub issues: Vec<ItemBankValidationIssue>,
 }
@@ -182,7 +142,9 @@ pub fn validate_items(items: &[Item]) -> ItemBankReport {
     let mut report = ItemBankReport {
         total_items: items.len(),
 
-        skill_counts: HashMap::from([(Skill::Ear, 0), (Skill::Mouth, 0), (Skill::Vocabulary, 0)]),
+        skill_counts: HashMap::from([(Skill::Ear, 0), (Skill::Mouth, 0)]),
+
+        task_counts: HashMap::from([(Task::Vocabulary, 0), (Task::Dictation, 0), (Task::Shadowing, 0)]),
 
         difficulty_counts: Level::ALL.into_iter().map(|level| (level, 0)).collect(),
 
@@ -193,8 +155,13 @@ pub fn validate_items(items: &[Item]) -> ItemBankReport {
     let mut reported_duplicate_ids = HashSet::new();
 
     for item in items {
-        // Count items by skill.
-        *report.skill_counts.entry(item.skill).or_insert(0) += 1;
+        // Count items by skill when the task measures an individual skill.
+        if let Some(skill) = item.skill {
+            *report.skill_counts.entry(skill).or_insert(0) += 1;
+        }
+
+        // Count items by task.
+        *report.task_counts.entry(item.task).or_insert(0) += 1;
 
         // Check for duplicate IDs.
         if !seen_ids.insert(item.id.as_str()) && reported_duplicate_ids.insert(item.id.as_str()) {
@@ -217,8 +184,8 @@ pub fn validate_items(items: &[Item]) -> ItemBankReport {
             });
         }
 
-        // A yes/no item must specify whether its text is a real word.
-        if item.task == Task::YesNo && item.content.is_word.is_none() {
+        // A vocabulary item must specify whether its text is a real word.
+        if item.task == Task::Vocabulary && item.content.is_word.is_none() {
             report.issues.push(ItemBankValidationIssue::MissingWordLabel {
                 item_id: item.id.clone(),
             });
@@ -353,15 +320,17 @@ pub fn check_item_bank(directory: impl AsRef<Path>) -> Result<ItemBankCheckRepor
 mod tests {
     use super::*;
 
+    use crate::placement::ItemContent;
+
     fn valid_item_json(id: &str) -> String {
         format!(
             r#"{{"id":"{id}","skill":"ear","task":"dictation","content":{{"text":"Can I get a coffee, please?","audio":"cv/0412.mp3"}},"words":6,"difficulty":3.4,"discrimination":1.0,"calibrated":false,"source":"Common Voice","licence":"CC0"}}"#
         )
     }
 
-    fn make_test_item(id: &str, skill: Skill, task: Task, difficulty: f64) -> Item {
+    fn make_test_item(id: &str, skill: Option<Skill>, task: Task, difficulty: f64) -> Item {
         let content = match task {
-            Task::YesNo => ItemContent {
+            Task::Vocabulary => ItemContent {
                 text: "Is this a real word?".to_string(),
                 audio: None,
                 is_word: Some(false),
@@ -373,7 +342,7 @@ mod tests {
                 is_word: None,
             },
 
-            Task::Say => ItemContent {
+            Task::Shadowing => ItemContent {
                 text: "Hello there!".to_string(),
                 audio: None,
                 is_word: None,
@@ -489,31 +458,29 @@ mod tests {
     fn skill_serializes_to_lowercase() {
         assert_eq!(serde_json::to_string(&Skill::Ear).unwrap(), "\"ear\"");
         assert_eq!(serde_json::to_string(&Skill::Mouth).unwrap(), "\"mouth\"");
-        assert_eq!(serde_json::to_string(&Skill::Vocabulary).unwrap(), "\"vocabulary\"");
     }
 
     #[test]
     fn skill_deserializes_from_lowercase() {
         assert_eq!(serde_json::from_str::<Skill>("\"ear\"").unwrap(), Skill::Ear);
         assert_eq!(serde_json::from_str::<Skill>("\"mouth\"").unwrap(), Skill::Mouth);
-        assert_eq!(
-            serde_json::from_str::<Skill>("\"vocabulary\"").unwrap(),
-            Skill::Vocabulary
-        );
     }
 
     #[test]
-    fn task_serializes_to_kebab_case() {
-        assert_eq!(serde_json::to_string(&Task::YesNo).unwrap(), "\"yes-no\"");
+    fn task_serializes_to_lowercase() {
+        assert_eq!(serde_json::to_string(&Task::Vocabulary).unwrap(), "\"vocabulary\"");
         assert_eq!(serde_json::to_string(&Task::Dictation).unwrap(), "\"dictation\"");
-        assert_eq!(serde_json::to_string(&Task::Say).unwrap(), "\"say\"");
+        assert_eq!(serde_json::to_string(&Task::Shadowing).unwrap(), "\"shadowing\"");
     }
 
     #[test]
-    fn task_deserializes_from_kebab_case() {
-        assert_eq!(serde_json::from_str::<Task>("\"yes-no\"").unwrap(), Task::YesNo);
+    fn task_deserializes_from_lowercase() {
+        assert_eq!(
+            serde_json::from_str::<Task>("\"vocabulary\"").unwrap(),
+            Task::Vocabulary
+        );
         assert_eq!(serde_json::from_str::<Task>("\"dictation\"").unwrap(), Task::Dictation);
-        assert_eq!(serde_json::from_str::<Task>("\"say\"").unwrap(), Task::Say);
+        assert_eq!(serde_json::from_str::<Task>("\"shadowing\"").unwrap(), Task::Shadowing);
     }
 
     #[test]
@@ -575,7 +542,7 @@ mod tests {
 
         let item: Item = serde_json::from_str(json).unwrap();
 
-        assert_eq!(item.skill, Skill::Ear);
+        assert_eq!(item.skill, Some(Skill::Ear));
         assert_eq!(item.task, Task::Dictation);
         assert_eq!(item.words, 6);
         assert_eq!(item.content.audio.as_deref(), Some("cv/0412.mp3"));
@@ -626,10 +593,10 @@ mod tests {
     #[test]
     fn validate_items_counts_skills_and_difficulty_levels() {
         let items = vec![
-            make_test_item("ear-a1", Skill::Ear, Task::Say, 1.5),
-            make_test_item("ear-b1", Skill::Ear, Task::Dictation, 3.5),
-            make_test_item("mouth-a2", Skill::Mouth, Task::YesNo, 2.5),
-            make_test_item("vocab-c1", Skill::Vocabulary, Task::Say, 5.5),
+            make_test_item("ear-a1", Some(Skill::Ear), Task::Shadowing, 1.5),
+            make_test_item("ear-b1", Some(Skill::Ear), Task::Dictation, 3.5),
+            make_test_item("vocab-b1", None, Task::Vocabulary, 2.5),
+            make_test_item("mouth-c1", Some(Skill::Mouth), Task::Shadowing, 5.5),
         ];
 
         let report = validate_items(&items);
@@ -638,7 +605,10 @@ mod tests {
 
         assert_eq!(report.skill_counts[&Skill::Ear], 2);
         assert_eq!(report.skill_counts[&Skill::Mouth], 1);
-        assert_eq!(report.skill_counts[&Skill::Vocabulary], 1);
+
+        assert_eq!(report.task_counts[&Task::Vocabulary], 1);
+        assert_eq!(report.task_counts[&Task::Dictation], 1);
+        assert_eq!(report.task_counts[&Task::Shadowing], 2);
 
         assert_eq!(report.difficulty_counts[&Level::A1], 1);
         assert_eq!(report.difficulty_counts[&Level::A2], 1);
@@ -649,42 +619,17 @@ mod tests {
     }
 
     #[test]
-    fn validate_items_reports_duplicate_ids_only_once() {
-        let items = vec![
-            make_test_item("item-1", Skill::Ear, Task::Say, 2.5),
-            make_test_item("item-1", Skill::Mouth, Task::Say, 3.5),
-            make_test_item("item-1", Skill::Vocabulary, Task::Say, 4.5),
-        ];
-
-        let report = validate_items(&items);
-
-        let duplicate_count = report
-            .issues
-            .iter()
-            .filter(|issue| {
-                matches!(
-                    issue,
-                    ItemBankValidationIssue::DuplicateId { item_id }
-                        if item_id == "item-1"
-                )
-            })
-            .count();
-
-        assert_eq!(duplicate_count, 1);
-    }
-
-    #[test]
     fn validate_items_reports_missing_required_fields() {
-        let mut missing_licence = make_test_item("item-1", Skill::Ear, Task::Say, 2.5);
+        let mut missing_licence = make_test_item("item-1", Some(Skill::Ear), Task::Shadowing, 2.5);
         missing_licence.licence = "  ".to_string();
 
-        let mut empty_content = make_test_item("item-2", Skill::Mouth, Task::Say, 3.5);
+        let mut empty_content = make_test_item("item-2", Some(Skill::Mouth), Task::Shadowing, 3.5);
         empty_content.content.text = "   ".to_string();
 
-        let mut missing_word_label = make_test_item("item-3", Skill::Vocabulary, Task::YesNo, 2.5);
+        let mut missing_word_label = make_test_item("item-3", None, Task::Vocabulary, 2.5);
         missing_word_label.content.is_word = None;
 
-        let mut missing_audio = make_test_item("item-4", Skill::Ear, Task::Dictation, 3.5);
+        let mut missing_audio = make_test_item("item-4", Some(Skill::Ear), Task::Dictation, 3.5);
         missing_audio.content.audio = None;
 
         let items = vec![missing_licence, empty_content, missing_word_label, missing_audio];
@@ -713,9 +658,9 @@ mod tests {
     #[test]
     fn validate_items_reports_invalid_difficulty() {
         let items = vec![
-            make_test_item("item-nan", Skill::Ear, Task::Say, f64::NAN),
-            make_test_item("item-high", Skill::Mouth, Task::Say, 6.5),
-            make_test_item("item-low", Skill::Vocabulary, Task::Say, 0.5),
+            make_test_item("item-nan", Some(Skill::Ear), Task::Shadowing, f64::NAN),
+            make_test_item("item-high", Some(Skill::Mouth), Task::Shadowing, 6.5),
+            make_test_item("item-low", None, Task::Vocabulary, 0.5),
         ];
 
         let report = validate_items(&items);
@@ -735,14 +680,39 @@ mod tests {
     }
 
     #[test]
+    fn validate_items_reports_duplicate_ids_only_once() {
+        let items = vec![
+            make_test_item("item-1", Some(Skill::Ear), Task::Shadowing, 2.5),
+            make_test_item("item-1", Some(Skill::Mouth), Task::Shadowing, 3.5),
+            make_test_item("item-1", None, Task::Vocabulary, 4.5),
+        ];
+
+        let report = validate_items(&items);
+
+        let duplicate_count = report
+            .issues
+            .iter()
+            .filter(|issue| {
+                matches!(
+                    issue,
+                    ItemBankValidationIssue::DuplicateId { item_id }
+                        if item_id == "item-1"
+                )
+            })
+            .count();
+
+        assert_eq!(duplicate_count, 1);
+    }
+
+    #[test]
     fn validate_items_reports_invalid_discrimination() {
-        let mut zero_discrimination = make_test_item("item-zero", Skill::Mouth, Task::Say, 3.0);
+        let mut zero_discrimination = make_test_item("item-zero", Some(Skill::Mouth), Task::Shadowing, 3.0);
         zero_discrimination.discrimination = 0.0;
 
-        let mut negative_discrimination = make_test_item("item-negative", Skill::Mouth, Task::Say, 3.0);
+        let mut negative_discrimination = make_test_item("item-negative", Some(Skill::Mouth), Task::Shadowing, 3.0);
         negative_discrimination.discrimination = -1.0;
 
-        let mut non_finite_discrimination = make_test_item("item-nan", Skill::Mouth, Task::Say, 3.0);
+        let mut non_finite_discrimination = make_test_item("item-nan", Some(Skill::Mouth), Task::Shadowing, 3.0);
         non_finite_discrimination.discrimination = f64::NAN;
 
         let items = vec![zero_discrimination, negative_discrimination, non_finite_discrimination];
