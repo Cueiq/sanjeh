@@ -130,6 +130,10 @@ pub fn parse_items_jsonl<R: BufRead>(reader: R) -> Result<Vec<Item>, ItemBankPar
 
         let line = line_result.map_err(ItemBankParseError::Io)?;
 
+        if line.trim().is_empty() {
+            continue;
+        }
+
         let item: Item = serde_json::from_str(&line).map_err(|source| ItemBankParseError::InvalidJson {
             line: line_number,
             source,
@@ -820,5 +824,29 @@ mod tests {
 
         assert!(report.skill_counts.values().all(|count| *count == 0));
         assert!(report.difficulty_counts.values().all(|count| *count == 0));
+    }
+
+    #[test]
+    fn parse_items_jsonl_skips_blank_lines() {
+        let json = format!("\n{}\n   \n{}\n", valid_item_json("item-1"), valid_item_json("item-2"));
+
+        let reader = std::io::Cursor::new(json);
+
+        let items = parse_items_jsonl(reader).unwrap();
+
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, "item-1");
+        assert_eq!(items[1].id, "item-2");
+    }
+
+    #[test]
+    fn parse_items_jsonl_preserves_line_numbers_after_blank_lines() {
+        let json = format!("{}\n\n{{ invalid json }}", valid_item_json("item-1"));
+
+        let reader = std::io::Cursor::new(json);
+
+        let error = parse_items_jsonl(reader).unwrap_err();
+
+        assert!(matches!(error, ItemBankParseError::InvalidJson { line: 3, .. }));
     }
 }
