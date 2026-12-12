@@ -849,4 +849,33 @@ mod tests {
 
         assert!(matches!(error, ItemBankParseError::InvalidJson { line: 3, .. }));
     }
+
+    #[test]
+    fn parse_items_jsonl_rejects_unknown_item_fields() {
+        let json = valid_item_json("item-1").replace("\"licence\":\"CC0\"", "\"licence\":\"CC0\",\"licnse\":\"CC0\"");
+
+        let reader = std::io::Cursor::new(json);
+
+        let error = parse_items_jsonl(reader).unwrap_err();
+
+        assert!(matches!(&error, ItemBankParseError::InvalidJson { line: 1, .. }));
+
+        assert!(error.to_string().contains("licnse"));
+    }
+
+    #[test]
+    fn parse_items_jsonl_rejects_unknown_content_fields() {
+        let json = valid_item_json("item-1").replace(
+            "\"audio\":\"cv/0412.mp3\"",
+            "\"audio\":\"cv/0412.mp3\",\"audoi\":\"cv/0412.mp3\"",
+        );
+
+        let reader = std::io::Cursor::new(json);
+
+        let error = parse_items_jsonl(reader).unwrap_err();
+
+        assert!(matches!(&error, ItemBankParseError::InvalidJson { line: 1, .. }));
+
+        assert!(error.to_string().contains("audoi"));
+    }
 }

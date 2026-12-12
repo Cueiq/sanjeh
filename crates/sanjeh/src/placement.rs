@@ -27,6 +27,7 @@ pub enum Task {
 
 /// The content presented to the learner for one placement item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ItemContent {
     /// The text shown to the learner.
     pub text: String,
@@ -42,6 +43,7 @@ pub struct ItemContent {
 
 /// A question the learner can be given.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Item {
     /// Unique identifier within the item bank.
     pub id: String,
