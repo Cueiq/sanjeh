@@ -221,7 +221,11 @@ The levels are assigned to these bands:
 | C1 | 5.0 up to, but not including, 6.0 |
 | C2 | 6.0 |
 
-A difficulty must be a finite number within the range 1.0–6.0.
+An uncalibrated starting difficulty (`calibrated: false`) must
+be finite and within the range 1.0–6.0. A calibrated difficulty
+(`calibrated: true`) must be finite but is not restricted to
+this range, since calibration may place items beyond the CEFR
+endpoints.
 
 `calibrated: false` means the difficulty is a starting estimate,
 for example from another Sanjeh measure, rather than an estimate
@@ -263,7 +267,7 @@ It reports these problems:
 - A missing `is_word` value on a `vocabulary` item.
 - A missing audio reference on a `dictation` item.
 - Missing or empty referenced audio files.
-- Non-finite difficulty values or difficulty outside 1.0–6.0.
+- Non-finite difficulty values, or uncalibrated difficulty outside 1.0–6.0.
 - Non-finite or non-positive discrimination values.
 - A missing `card.md` file.
 
