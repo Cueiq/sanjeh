@@ -204,8 +204,10 @@ pub fn validate_items(items: &[Item]) -> ItemBankReport {
             });
         }
 
-        // Difficulty must be a finite value between 1 and 6.
-        if !item.difficulty.is_finite() || !(1.0..=6.0).contains(&item.difficulty) {
+        let difficulty_is_valid =
+            item.difficulty.is_finite() && (item.calibrated || (1.0..=6.0).contains(&item.difficulty));
+
+        if !difficulty_is_valid {
             report.issues.push(ItemBankValidationIssue::InvalidDifficulty {
                 item_id: item.id.clone(),
             });
@@ -677,6 +679,31 @@ mod tests {
         let valid_difficulty_count: usize = report.difficulty_counts.values().sum();
 
         assert_eq!(valid_difficulty_count, 0);
+    }
+
+    #[test]
+    fn validate_items_accepts_calibrated_difficulty_above_six() {
+        let mut item = make_test_item("calibrated-c2-plus", Some(Skill::Ear), Task::Dictation, 6.3);
+
+        item.calibrated = true;
+
+        let report = validate_items(&[item]);
+
+        assert!(report.issues.is_empty());
+        assert_eq!(report.difficulty_counts[&Level::C2], 1);
+    }
+
+    #[test]
+    fn validate_items_rejects_non_finite_calibrated_difficulty() {
+        let mut item = make_test_item("calibrated-nan", Some(Skill::Ear), Task::Dictation, f64::NAN);
+
+        item.calibrated = true;
+
+        let report = validate_items(&[item]);
+
+        assert!(report.issues.contains(&ItemBankValidationIssue::InvalidDifficulty {
+            item_id: "calibrated-nan".to_string(),
+        }));
     }
 
     #[test]
