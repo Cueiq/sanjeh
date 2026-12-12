@@ -156,6 +156,14 @@ fn check_placement_bank(path: &str) -> Result<(), String> {
                     format!("invalid discrimination: {item_id}")
                 }
 
+                ItemBankValidationIssue::InvalidAudioPath { item_id, path } => {
+                    format!("invalid audio path for {item_id}: {path}")
+                }
+
+                ItemBankValidationIssue::UnreadableAudio { item_id, path } => {
+                    format!("audio for {item_id} is unreadable or is not a regular file: {path}")
+                }
+
                 ItemBankValidationIssue::MissingAudio { item_id, path } => {
                     format!("missing or unreadable audio for {item_id}: {path}")
                 }
