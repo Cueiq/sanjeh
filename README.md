@@ -25,7 +25,7 @@ teachers and learners as much as from programmers.
 | `line` | How hard is this line to **hear** (written down from the audio) and to **say** (shadowed with the speaker), and how much is it worth practising? Why? | first model, `v1` |
 | spoken try | How close did a learner's try come to the speaker's rhythm, intonation and sounds? | [#9](https://github.com/Cueiq/sanjeh/issues/9) |
 | two voices | Split a subtitle line said by two people into one line each | [#6](https://github.com/Cueiq/sanjeh/issues/6) |
-| placement | A learner's level for listening and speaking, by a five-minute adaptive test | [design](docs/placement.md), [#10](https://github.com/Cueiq/sanjeh/issues/10) |
+| `placement` | A learner's level for listening and speaking, by a five-minute adaptive test | Engine and item bank implemented; full test in progress ([design](docs/placement.md), [#10](https://github.com/Cueiq/sanjeh/issues/10)) |
 | `words` | A word's level in its sentence, not only by the word lists | planned |
 
 ## Try it
@@ -239,9 +239,13 @@ println!("{:.1} to hear, {:.1} to say", measured.ear.level, measured.mouth.level
   subtitle line said by two people split into one line each.
 - **The weak ear built in** ([#5](https://github.com/Cueiq/sanjeh/issues/5)):
   Sanjeh running the speech recognisers itself.
-- **Placement**: a learner's level for listening and for speaking, by a
-  five-minute adaptive test, kept up to date by their practice — see
-  [the design](docs/placement.md) and [#10](https://github.com/Cueiq/sanjeh/issues/10).
+- **Placement (in progress)**: a learner's level for listening and for
+  speaking, by a five-minute adaptive test, kept up to date by their
+  practice. The adaptive engine, item-bank JSONL parser, validator and
+  `placement check` command are implemented; vocabulary generation,
+  listening and speaking items, and the complete learner-facing test
+  are still to come — see [the design](docs/placement.md) and
+  [#10](https://github.com/Cueiq/sanjeh/issues/10).
 - **A word's level in its sentence**, not only by the word lists.
 
 ### Hearing audio
@@ -273,8 +277,10 @@ crates/sanjeh/src/
   connected/          the twelve rules of connected speech and the engine that finds them
   levels.rs           CEFR levels from the open word lists
   line/               a line's features, its reasons, its model, the weak ear
-  bench.rs            benchmark items and how a model is judged
-  bin/sanjeh.rs       the command line: cargo sanjeh line (features | measure | bench)
+  placement.rs        the adaptive placement engine and level estimation
+  placement/           item bank JSONL parsing, validation and reporting
+  bench.rs             benchmark items and how a model is judged
+  bin/sanjeh.rs        the command line: cargo sanjeh line (features | measure | bench); cargo run -p sanjeh -- placement check
 models/line/          v0-hand (the baseline), v1 (the default)
 benchmarks/           README (the format), example/ (invented labels, for trying the tools)
 tools/fit_line.py     fits a line model (needs numpy)
