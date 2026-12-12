@@ -152,7 +152,7 @@ The fields are:
 | `content.text` | string | The text presented to the learner. |
 | `content.audio` | optional string | An audio file path relative to the bank directory. |
 | `content.is_word` | optional boolean | For `vocabulary` items, whether the text is a real English word. |
-| `words` | unsigned integer (`u32`) | The number of words on which the answer is scored. |
+| `words` | positive unsigned integer (`u32`) | The number of words on which the answer is scored. Must be greater than zero. |
 | `difficulty` | number (`f64`) | The item's difficulty on the scale A1 = 1 through C2 = 6. |
 | `discrimination` | number (`f64`) | The item's finite, positive discrimination parameter, *a*, in the two-parameter logistic model. |
 | `calibrated` | boolean | Whether the difficulty comes from learners' answers (`true`) or is a starting estimate (`false`). |
@@ -168,11 +168,15 @@ are valid values: made-up words are an intentional part of the vocabulary
 test. Vocabulary items do not belong to an individual skill, so the
 `skill` field is omitted.
 
-The checker validates the `is_word` field for vocabulary items,
-but does not currently enforce skill and task consistency.
-
 A `dictation` item must provide a non-empty audio reference.
 A `shadowing` item may have audio or may rely on its text alone.
+
+The checker enforces the following skill-task combinations:
+vocabulary items must omit `skill`, dictation items must use `ear`,
+and shadowing items must use `mouth`.
+
+Every item must have at least one scored word (`words` must be
+greater than zero).
 
 
 ### Audio paths
@@ -269,6 +273,8 @@ It reports these problems:
 - Missing or empty referenced audio files.
 - Non-finite difficulty values, or uncalibrated difficulty outside 1.0–6.0.
 - Non-finite or non-positive discrimination values.
+- A skill-task combination that does not match the placement design.
+- An item with zero scored words.
 - A missing `card.md` file.
 
 If `items.jsonl` is missing or cannot be read, the check stops with
