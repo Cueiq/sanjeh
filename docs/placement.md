@@ -185,11 +185,8 @@ greater than zero).
 
 ### Audio paths
 
-Audio paths should be relative to the bank directory. The checker
-resolves relative paths against the bank directory, but does not
-currently prevent absolute paths or paths containing `..` from
-referring outside that directory. Bank authors should therefore use
-trusted relative paths that remain inside the bank.
+Audio paths must be relative to the bank directory. Absolute paths
+and paths containing parent-directory components (`..`) are rejected.
 
 For example, an item with:
 
@@ -204,10 +201,21 @@ my-bank/cv/0412.mp3
 ```
 
 The checker verifies that every non-empty audio reference points
-to a file that can be opened and from which at least one byte can
-be read. Missing or empty files are reported as issues. Other I/O
-errors, such as permission errors, stop the check and return a
-path-specific error.
+to a regular file that can be opened and from which at least one
+byte can be read.
+
+Missing or empty audio files are reported as `MissingAudio` issues.
+Directories, permission errors, and other file access or read
+failures are reported as `UnreadableAudio` issues.
+Invalid absolute or parent-directory paths are reported as
+`InvalidAudioPath` issues.
+
+Audio-related issues do not stop the bank check. The checker
+continues validating the remaining items and includes all found
+issues in its report.
+
+The checker does not verify that symbolic-link targets remain
+inside the bank directory.
 
 The checker does not decode or validate the actual audio format.
 Audio files are expected to contain valid audio in the format
@@ -279,6 +287,8 @@ It reports these problems:
 - Non-finite or non-positive discrimination values.
 - A skill-task combination that does not match the placement design.
 - An item with zero scored words.
+- Absolute audio paths or paths containing `..`.
+- Audio references that point to directories or unreadable files.
 - A missing `card.md` file.
 
 If `items.jsonl` is missing or cannot be read, the check stops with

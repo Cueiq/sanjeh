@@ -4,18 +4,26 @@ use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
     io::{self, BufRead, BufReader, Read},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use super::{Item, Skill, Task};
 use crate::levels::Level;
 
-/// Errors that can occur while parsing an item bank.
+/// An error found while parsing an item bank.
 #[derive(Debug)]
 pub enum ItemBankParseError {
+    /// An I/O error occurred while reading the JSONL file.
     Io(std::io::Error),
 
-    InvalidJson { line: usize, source: serde_json::Error },
+    /// A JSON object could not be parsed at the given line.
+    InvalidJson {
+        /// The one-based line number.
+        line: usize,
+
+        /// The underlying JSON parsing error.
+        source: serde_json::Error,
+    },
 }
 
 impl std::fmt::Display for ItemBankParseError {
@@ -45,7 +53,10 @@ impl std::error::Error for ItemBankParseError {
 /// The result of checking a placement item bank directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemBankCheckReport {
+    /// Item statistics and validation issues.
     pub item_report: ItemBankReport,
+
+    /// Whether the bank contains a readable `card.md` file.
     pub card_exists: bool,
 }
 
@@ -56,12 +67,23 @@ impl ItemBankCheckReport {
     }
 }
 
-/// Errors that prevent an item bank from being checked.
+/// Errors that prevent a placement item bank from being checked.
 #[derive(Debug)]
 pub enum ItemBankCheckError {
-    Io { path: PathBuf, source: io::Error },
+    /// An I/O error occurred while accessing a bank file.
+    Io {
+        /// The path of the file that could not be accessed.
+        path: PathBuf,
 
-    Parse(ItemBankParseError),
+        /// The underlying I/O error.
+        source: io::Error,
+    },
+
+    /// An error occurred while parsing the bank's JSONL file.
+    Parse(
+        /// The underlying parsing error.
+        ItemBankParseError,
+    ),
 }
 
 impl std::fmt::Display for ItemBankCheckError {
@@ -87,36 +109,107 @@ impl std::error::Error for ItemBankCheckError {
     }
 }
 
-/// A problem found while checking an item bank.
+/// A validation problem found in a placement item bank.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ItemBankValidationIssue {
-    MissingLicence { item_id: String },
+    /// An item's licence is missing or contains only whitespace.
+    MissingLicence {
+        /// The identifier of the affected item.
+        item_id: String,
+    },
 
-    DuplicateId { item_id: String },
+    /// An item identifier is duplicated within the bank.
+    DuplicateId {
+        /// The duplicated item identifier.
+        item_id: String,
+    },
 
-    EmptyContent { item_id: String },
+    /// An item's text is empty or contains only whitespace.
+    EmptyContent {
+        /// The identifier of the affected item.
+        item_id: String,
+    },
 
-    MissingWordLabel { item_id: String },
+    /// A vocabulary item does not specify whether its text is a real word.
+    MissingWordLabel {
+        /// The identifier of the affected item.
+        item_id: String,
+    },
 
-    MissingAudioReference { item_id: String },
+    /// A dictation item does not reference an audio file.
+    MissingAudioReference {
+        /// The identifier of the affected item.
+        item_id: String,
+    },
 
-    InvalidDifficulty { item_id: String },
+    /// An item's difficulty is invalid.
+    InvalidDifficulty {
+        /// The identifier of the affected item.
+        item_id: String,
+    },
 
-    InvalidDiscrimination { item_id: String },
+    /// An item's discrimination parameter is not finite and positive.
+    InvalidDiscrimination {
+        /// The identifier of the affected item.
+        item_id: String,
+    },
 
-    MissingAudio { item_id: String, path: String },
+    /// A referenced audio file does not exist or is empty.
+    MissingAudio {
+        /// The identifier of the affected item.
+        item_id: String,
 
-    SkillTaskMismatch { item_id: String },
+        /// The audio path relative to the bank directory.
+        path: String,
+    },
 
-    ZeroWords { item_id: String },
+    /// An item's skill does not match its task.
+    SkillTaskMismatch {
+        /// The identifier of the affected item.
+        item_id: String,
+    },
+
+    /// An item has no words to score.
+    ZeroWords {
+        /// The identifier of the affected item.
+        item_id: String,
+    },
+
+    /// An audio reference uses an absolute path or a parent-directory component.
+    InvalidAudioPath {
+        /// The identifier of the affected item.
+        item_id: String,
+
+        /// The invalid audio path.
+        path: String,
+    },
+
+    /// A referenced audio path cannot be read as a regular file.
+    UnreadableAudio {
+        /// The identifier of the affected item.
+        item_id: String,
+
+        /// The audio path relative to the bank directory.
+        path: String,
+    },
 }
 
+/// Statistics and validation issues collected from a placement item bank.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemBankReport {
+    /// Total number of parsed items.
     pub total_items: usize,
+
+    /// Number of items for each skill.
     pub skill_counts: HashMap<Skill, usize>,
+
+    /// Number of items for each task.
     pub task_counts: HashMap<Task, usize>,
+
+    /// Number of valid difficulties assigned to each CEFR level.
     pub difficulty_counts: HashMap<Level, usize>,
+
+    /// Validation issues found in the items.
     pub issues: Vec<ItemBankValidationIssue>,
 }
 
@@ -301,39 +394,71 @@ pub fn check_item_bank(directory: impl AsRef<Path>) -> Result<ItemBankCheckRepor
             continue;
         };
 
-        let audio_path = directory.join(audio_reference);
+        let audio_reference_path = Path::new(audio_reference);
 
-        let audio_is_readable = match File::open(&audio_path) {
-            Ok(mut file) => {
-                let mut first_byte = [0_u8; 1];
+        let has_invalid_component = audio_reference_path.components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        });
 
-                match file.read(&mut first_byte) {
-                    Ok(bytes_read) => bytes_read > 0,
-
-                    Err(source) => {
-                        return Err(ItemBankCheckError::Io {
-                            path: audio_path,
-                            source,
-                        });
-                    }
-                }
-            }
-
-            Err(source) if source.kind() == io::ErrorKind::NotFound => false,
-
-            Err(source) => {
-                return Err(ItemBankCheckError::Io {
-                    path: audio_path,
-                    source,
-                });
-            }
-        };
-
-        if !audio_is_readable {
-            item_report.issues.push(ItemBankValidationIssue::MissingAudio {
+        if audio_reference_path.is_absolute() || has_invalid_component {
+            item_report.issues.push(ItemBankValidationIssue::InvalidAudioPath {
                 item_id: item.id.clone(),
                 path: audio_reference.to_string(),
             });
+
+            continue;
+        }
+
+        let audio_path = directory.join(audio_reference_path);
+
+        let audio_issue = match fs::metadata(&audio_path) {
+            Err(source) if source.kind() == io::ErrorKind::NotFound => Some(ItemBankValidationIssue::MissingAudio {
+                item_id: item.id.clone(),
+                path: audio_reference.to_string(),
+            }),
+
+            Err(_) => Some(ItemBankValidationIssue::UnreadableAudio {
+                item_id: item.id.clone(),
+                path: audio_reference.to_string(),
+            }),
+
+            Ok(metadata) if !metadata.is_file() => Some(ItemBankValidationIssue::UnreadableAudio {
+                item_id: item.id.clone(),
+                path: audio_reference.to_string(),
+            }),
+
+            Ok(_) => {
+                let audio_is_readable = match File::open(&audio_path) {
+                    Ok(mut file) => {
+                        let mut first_byte = [0_u8; 1];
+
+                        file.read(&mut first_byte)
+                    }
+
+                    Err(source) => Err(source),
+                };
+
+                match audio_is_readable {
+                    Ok(0) => Some(ItemBankValidationIssue::MissingAudio {
+                        item_id: item.id.clone(),
+                        path: audio_reference.to_string(),
+                    }),
+
+                    Ok(_) => None,
+
+                    Err(_) => Some(ItemBankValidationIssue::UnreadableAudio {
+                        item_id: item.id.clone(),
+                        path: audio_reference.to_string(),
+                    }),
+                }
+            }
+        };
+
+        if let Some(issue) = audio_issue {
+            item_report.issues.push(issue);
         }
     }
 
@@ -477,6 +602,104 @@ mod tests {
             Err(ItemBankCheckError::Io { path, source })
                 if path == items_path && source.kind() == io::ErrorKind::InvalidData
         ));
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn check_item_bank_rejects_parent_audio_paths() {
+        let directory = temporary_bank_directory();
+
+        std::fs::write(directory.join("card.md"), "# Test bank\n").unwrap();
+
+        let json = valid_item_json("item-1").replace("cv/0412.mp3", "../outside.mp3");
+
+        std::fs::write(directory.join("items.jsonl"), json).unwrap();
+
+        let report = check_item_bank(&directory).unwrap();
+
+        assert!(
+            report
+                .item_report
+                .issues
+                .contains(&ItemBankValidationIssue::InvalidAudioPath {
+                    item_id: "item-1".to_string(),
+                    path: "../outside.mp3".to_string(),
+                })
+        );
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn check_item_bank_rejects_absolute_audio_paths() {
+        let directory = temporary_bank_directory();
+
+        std::fs::write(directory.join("card.md"), "# Test bank\n").unwrap();
+
+        let absolute_audio_path = std::env::temp_dir().join("outside.mp3");
+
+        let mut item: serde_json::Value = serde_json::from_str(&valid_item_json("item-1")).unwrap();
+
+        item["content"]["audio"] = serde_json::Value::String(absolute_audio_path.to_string_lossy().into_owned());
+
+        let json = serde_json::to_string(&item).unwrap();
+
+        std::fs::write(directory.join("items.jsonl"), json).unwrap();
+
+        let report = check_item_bank(&directory).unwrap();
+
+        assert!(
+            report
+                .item_report
+                .issues
+                .contains(&ItemBankValidationIssue::InvalidAudioPath {
+                    item_id: "item-1".to_string(),
+                    path: absolute_audio_path.to_string_lossy().into_owned(),
+                })
+        );
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn check_item_bank_continues_after_unreadable_audio() {
+        let directory = temporary_bank_directory();
+
+        std::fs::write(directory.join("card.md"), "# Test bank\n").unwrap();
+
+        std::fs::create_dir_all(directory.join("cv/0412.mp3")).unwrap();
+
+        let unreadable_item = valid_item_json("item-1");
+        let missing_audio_item = valid_item_json("item-2").replace("cv/0412.mp3", "cv/missing.mp3");
+
+        let items = format!("{unreadable_item}\n{missing_audio_item}");
+
+        std::fs::write(directory.join("items.jsonl"), items).unwrap();
+
+        let report = check_item_bank(&directory).unwrap();
+
+        assert!(
+            report
+                .item_report
+                .issues
+                .contains(&ItemBankValidationIssue::UnreadableAudio {
+                    item_id: "item-1".to_string(),
+                    path: "cv/0412.mp3".to_string(),
+                })
+        );
+
+        assert!(
+            report
+                .item_report
+                .issues
+                .contains(&ItemBankValidationIssue::MissingAudio {
+                    item_id: "item-2".to_string(),
+                    path: "cv/missing.mp3".to_string(),
+                })
+        );
+
+        assert!(!report.is_valid());
 
         std::fs::remove_dir_all(directory).unwrap();
     }
