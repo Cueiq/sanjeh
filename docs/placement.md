@@ -163,6 +163,10 @@ All top-level item fields are required except `skill`, which is
 optional. The `content.text` field is required, while
 `content.audio` and `content.is_word` are optional in the data format.
 
+Unknown fields are rejected in both item objects and their
+nested `content` objects. Misspelled field names therefore
+produce JSON parsing errors instead of being silently ignored.
+
 A `vocabulary` item must specify `is_word`. Both `true` and `false`
 are valid values: made-up words are an intentional part of the vocabulary
 test. Vocabulary items do not belong to an individual skill, so the
