@@ -26,7 +26,8 @@ use sanjeh::connected::{melted, melts};
 use sanjeh::levels::Level;
 use sanjeh::levels::word_level;
 use sanjeh::line::{LineInput, LineModel, Reason, Skill, SkillMeasure, WhyNot, facts, measure};
-use sanjeh::placement::item_bank::{ItemBankValidationIssue, Skill as PlacementSkill, check_item_bank};
+use sanjeh::placement::item_bank::{ItemBankValidationIssue, check_item_bank};
+use sanjeh::placement::{Skill as PlacementSkill, Task as PlacementTask};
 use sanjeh::{Accent, Pronounced, pronounce, readings};
 
 fn main() -> ExitCode {
@@ -88,12 +89,20 @@ fn check_placement_bank(path: &str) -> Result<(), String> {
 
     println!("\nBy skill:");
 
-    for (skill, label) in [
-        (PlacementSkill::Ear, "Ear"),
-        (PlacementSkill::Mouth, "Mouth"),
-        (PlacementSkill::Vocabulary, "Vocabulary"),
-    ] {
+    for (skill, label) in [(PlacementSkill::Ear, "Ear"), (PlacementSkill::Mouth, "Mouth")] {
         let count = report.skill_counts.get(&skill).copied().unwrap_or(0);
+
+        println!("  {label:<12} {count}");
+    }
+
+    println!("\nBy task:");
+
+    for (task, label) in [
+        (PlacementTask::Vocabulary, "Vocabulary"),
+        (PlacementTask::Dictation, "Dictation"),
+        (PlacementTask::Shadowing, "Shadowing"),
+    ] {
+        let count = report.task_counts.get(&task).copied().unwrap_or(0);
 
         println!("  {label:<12} {count}");
     }

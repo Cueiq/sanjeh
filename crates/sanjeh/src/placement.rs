@@ -11,7 +11,7 @@ pub mod item_bank;
 use serde::{Deserialize, Serialize};
 
 use crate::levels::Level;
-use crate::line::Skill;
+pub use crate::line::Skill;
 
 /// One part of the test.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -25,19 +25,56 @@ pub enum Task {
     Shadowing,
 }
 
+/// The content presented to the learner for one placement item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemContent {
+    /// The text shown to the learner.
+    pub text: String,
+
+    /// An optional audio file path relative to the item bank.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio: Option<String>,
+
+    /// Whether a vocabulary item contains a real English word.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_word: Option<bool>,
+}
+
 /// A question the learner can be given.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Item {
+    /// Unique identifier within the item bank.
     pub id: String,
-    pub skill: Skill,
+
+    /// The skill measured by the item.
+    /// Vocabulary items do not belong to an individual skill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<Skill>,
+
+    /// The kind of task presented to the learner.
     pub task: Task,
+
+    /// The content presented to the learner.
+    pub content: ItemContent,
+
     /// On the scale the measures use: A1 is 1, C2 is 6.
     pub difficulty: f64,
-    /// How sharply the item separates learners below its difficulty from
-    /// those above it. With 1.0 for every item the model is the Rasch model.
+
+    /// How sharply the item separates learners below its difficulty
+    /// from those above it.
     pub discrimination: f64,
-    /// How many words the line has: how many chances to be right it holds.
+
+    /// How many words are scored in the learner's answer.
     pub words: u32,
+
+    /// Whether the difficulty has been calibrated from learner responses.
+    pub calibrated: bool,
+
+    /// Where the item content came from.
+    pub source: String,
+
+    /// The licence under which the content may be used.
+    pub licence: String,
 }
 
 /// What the learner did with one item: `right` words of the `of` asked.
@@ -334,16 +371,25 @@ const MIN_SE: f64 = 0.15;
 /// of the placement test (or of a learner's last session):
 ///
 /// ```
-/// use sanjeh::line::Skill;
-/// use sanjeh::placement::{update, Answer, Estimate, Item, Task};
+/// use sanjeh::placement::{
+///     update, Answer, Estimate, Item, ItemContent, Skill, Task,
+/// };
 ///
 /// let line = Item {
 ///     id: "line-1".to_string(),
-///     skill: Skill::Ear,
+///     skill: Some(Skill::Ear),
 ///     task: Task::Dictation,
+///     content: ItemContent {
+///         text: "Can I get a coffee, please?".to_string(),
+///         audio: Some("cv/0412.mp3".to_string()),
+///         is_word: None,
+///     },
 ///     difficulty: 3.0,
 ///     discrimination: 1.0,
 ///     words: 6,
+///     calibrated: false,
+///     source: "Example".to_string(),
+///     licence: "CC0".to_string(),
 /// };
 /// let mut level = Estimate { theta: 3.0, se: 1.0 };
 /// // The learner wrote down 5 of the line's 6 words.
@@ -374,32 +420,68 @@ pub fn update(now: Estimate, item: &Item, answer: &Answer) -> Result<Estimate, P
 mod tests {
     use super::*;
 
+    fn make_test_item(
+        id: impl Into<String>,
+        skill: Option<Skill>,
+        task: Task,
+        difficulty: f64,
+        discrimination: f64,
+        words: u32,
+    ) -> Item {
+        let content = match task {
+            Task::Vocabulary => ItemContent {
+                text: "Is this a real word?".to_string(),
+                audio: None,
+                is_word: Some(true),
+            },
+            Task::Dictation => ItemContent {
+                text: "Can I get a coffee?".to_string(),
+                audio: Some("audio/test.mp3".to_string()),
+                is_word: None,
+            },
+            Task::Shadowing => ItemContent {
+                text: "Hello there!".to_string(),
+                audio: None,
+                is_word: None,
+            },
+        };
+
+        Item {
+            id: id.into(),
+            skill,
+            task,
+            content,
+            difficulty,
+            discrimination,
+            words,
+            calibrated: false,
+            source: "Test".to_string(),
+            licence: "CC0".to_string(),
+        }
+    }
+
     fn sample_bank() -> Bank {
         let mut items = Vec::new();
+
         for i in 1..=20 {
-            let diff = 1.0 + (i as f64) * 0.25;
-            items.push(Item {
-                id: format!("item_{i}"),
-                skill: Skill::Ear,
-                task: Task::Dictation,
-                difficulty: diff,
-                discrimination: 1.0,
-                words: 5,
-            });
+            let difficulty = 1.0 + (i as f64) * 0.25;
+
+            items.push(make_test_item(
+                format!("item_{i}"),
+                Some(Skill::Ear),
+                Task::Dictation,
+                difficulty,
+                1.0,
+                5,
+            ));
         }
+
         Bank { items }
     }
 
     #[test]
     fn information_peaks_where_p_is_half() {
-        let item = Item {
-            id: "i1".to_string(),
-            skill: Skill::Ear,
-            task: Task::Dictation,
-            difficulty: 3.0,
-            discrimination: 1.2,
-            words: 1,
-        };
+        let item = make_test_item("i1", Some(Skill::Ear), Task::Dictation, 3.0, 1.2, 1);
         let max_info = item.information(3.0);
         let info_lower = item.information(2.0);
         let info_higher = item.information(4.0);
@@ -553,14 +635,14 @@ mod tests {
     #[test]
     fn next_item_skips_taken_items_and_other_parts() {
         let mut bank = sample_bank();
-        bank.items.push(Item {
-            id: "say_1".to_string(),
-            skill: Skill::Mouth,
-            task: Task::Shadowing,
-            difficulty: 3.0,
-            discrimination: 1.0,
-            words: 5,
-        });
+        bank.items.push(make_test_item(
+            "say_1",
+            Some(Skill::Mouth),
+            Task::Shadowing,
+            3.0,
+            1.0,
+            5,
+        ));
         let now = Estimate { theta: 3.0, se: 0.8 };
 
         // Only the part asked for is given.
@@ -698,14 +780,7 @@ mod tests {
 
     /// A line of `words` words at `difficulty`, for practice.
     fn practice_line(id: &str, difficulty: f64, words: u32) -> Item {
-        Item {
-            id: id.to_string(),
-            skill: Skill::Ear,
-            task: Task::Dictation,
-            difficulty,
-            discrimination: 1.0,
-            words,
-        }
+        make_test_item(id, Some(Skill::Ear), Task::Dictation, difficulty, 1.0, words)
     }
 
     /// An answer to `item` with `right` of its words right.
@@ -904,14 +979,7 @@ mod tests {
 
     /// Items that can't be scored: a fitted 2PL model can give one of these.
     fn unusable_items() -> Vec<Item> {
-        let base = Item {
-            id: "bad".to_string(),
-            skill: Skill::Ear,
-            task: Task::Dictation,
-            difficulty: 3.0,
-            discrimination: 1.0,
-            words: 5,
-        };
+        let base = make_test_item("bad", Some(Skill::Ear), Task::Dictation, 3.0, 1.0, 5);
         vec![
             Item {
                 difficulty: f64::NAN,

@@ -137,9 +137,9 @@ JSON array, and blank lines are not allowed.
 For example:
 
 ```jsonl
-{"id":"vocab-apple-001","skill":"vocabulary","task":"yes-no","content":{"text":"apple","is_word":true},"words":1,"difficulty":1.5,"discrimination":1.0,"calibrated":false,"source":"Example word list","licence":"CC0"}
+{"id":"vocab-apple-001","task":"vocabulary","content":{"text":"apple","is_word":true},"words":1,"difficulty":1.5,"discrimination":1.0,"calibrated":false,"source":"Example word list","licence":"CC0"}
 {"id":"listen-cv-0412","skill":"ear","task":"dictation","content":{"text":"Can I get a coffee, please?","audio":"cv/0412.mp3"},"words":6,"difficulty":3.4,"discrimination":1.0,"calibrated":false,"source":"Common Voice","licence":"CC0"}
-{"id":"speak-001","skill":"mouth","task":"say","content":{"text":"Hello there!"},"words":2,"difficulty":3.0,"discrimination":1.0,"calibrated":false,"source":"Original text","licence":"CC0"}
+{"id":"speak-001","skill":"mouth","task":"shadowing","content":{"text":"Hello there!"},"words":2,"difficulty":3.0,"discrimination":1.0,"calibrated":false,"source":"Original text","licence":"CC0"}
 ```
 
 The fields are:
@@ -147,11 +147,11 @@ The fields are:
 | Field | Type | Meaning |
 |---|---|---|
 | `id` | string | A unique identifier for the item within the bank. |
-| `skill` | enum string | The skill being measured: `ear`, `mouth`, or `vocabulary`. |
-| `task` | enum string | The task type: `yes-no`, `dictation`, or `say`. |
+| `skill` | optional enum string | The skill being measured: `ear` or `mouth`. Omitted for vocabulary items. |
+| `task` | enum string | The task type: `vocabulary`, `dictation`, or `shadowing`. |
 | `content.text` | string | The text presented to the learner. |
 | `content.audio` | optional string | An audio file path relative to the bank directory. |
-| `content.is_word` | optional boolean | For `yes-no` items, whether the text is a real English word. |
+| `content.is_word` | optional boolean | For `vocabulary` items, whether the text is a real English word. |
 | `words` | unsigned integer (`u32`) | The number of words on which the answer is scored. |
 | `difficulty` | number (`f64`) | The item's difficulty on the scale A1 = 1 through C2 = 6. |
 | `discrimination` | number (`f64`) | The item's finite, positive discrimination parameter, *a*, in the two-parameter logistic model. |
@@ -159,16 +159,21 @@ The fields are:
 | `source` | string | Where the item content came from. |
 | `licence` | string | The licence under which the content may be used. |
 
-All top-level item fields and `content.text` are required.
-The `content.audio` and `content.is_word` fields are optional in
-the data format.
+All top-level item fields are required except `skill`, which is
+optional. The `content.text` field is required, while
+`content.audio` and `content.is_word` are optional in the data format.
 
-A `yes-no` item must specify `is_word`. Both `true` and `false` are
-valid values: made-up words are an intentional part of the vocabulary
-test.
+A `vocabulary` item must specify `is_word`. Both `true` and `false`
+are valid values: made-up words are an intentional part of the vocabulary
+test. Vocabulary items do not belong to an individual skill, so the
+`skill` field is omitted.
 
-A `dictation` item must provide a non-empty audio reference. A `say`
-item may have audio or may rely on its text alone.
+The checker validates the `is_word` field for vocabulary items,
+but does not currently enforce skill and task consistency.
+
+A `dictation` item must provide a non-empty audio reference.
+A `shadowing` item may have audio or may rely on its text alone.
+
 
 ### Audio paths
 
@@ -247,15 +252,15 @@ cargo run -p sanjeh -- placement check path/to/my-bank
 ```
 
 The checker reads `items.jsonl`, checks `card.md`, validates the
-items, checks referenced audio files, and prints counts by skill
-and difficulty band.
+items, checks referenced audio files, and prints counts by skill,
+task and difficulty band.
 
 It reports these problems:
 
 - Duplicate item identifiers.
 - Missing or empty licence fields.
 - Empty item text.
-- A missing `is_word` value on a `yes-no` item.
+- A missing `is_word` value on a `vocabulary` item.
 - A missing audio reference on a `dictation` item.
 - Missing or empty referenced audio files.
 - Non-finite difficulty values or difficulty outside 1.0–6.0.
@@ -324,15 +329,65 @@ placement only starts this; practice does most of the work.
 ## Interface
 
 ```rust
-pub struct Item { pub id: String, pub skill: Skill, pub task: Task, pub difficulty: f64, pub discrimination: f64, pub words: u32 }
-pub struct Answer { pub item: String, pub right: u32, pub of: u32 }   // words right of words asked
-pub struct Estimate { pub theta: f64, pub se: f64 }
+pub enum Task {
+    Vocabulary,
+    Dictation,
+    Shadowing,
+}
 
-pub fn estimate(answers: &[Answer], bank: &Bank, prior: Prior) -> Result<Estimate, PlacementError>;
-pub fn next_item<'a>(bank: &'a Bank, now: Estimate, taken: &[String], part: Task, seed: u64) -> Option<&'a Item>;
+pub struct ItemContent {
+    pub text: String,
+    pub audio: Option<String>,
+    pub is_word: Option<bool>,
+}
+
+pub struct Item {
+    pub id: String,
+    pub skill: Option<Skill>,
+    pub task: Task,
+    pub content: ItemContent,
+    pub difficulty: f64,
+    pub discrimination: f64,
+    pub words: u32,
+    pub calibrated: bool,
+    pub source: String,
+    pub licence: String,
+}
+
+pub struct Answer {
+    pub item: String,
+    pub right: u32,
+    pub of: u32,
+}
+
+pub struct Estimate {
+    pub theta: f64,
+    pub se: f64,
+}
+
+pub fn estimate(
+    answers: &[Answer],
+    bank: &Bank,
+    prior: Prior,
+) -> Result<Estimate, PlacementError>;
+
+pub fn next_item<'a>(
+    bank: &'a Bank,
+    now: Estimate,
+    taken: &[String],
+    part: Task,
+    seed: u64,
+) -> Option<&'a Item>;
+
 pub fn finished(now: Estimate, asked: usize, rule: StopRule) -> bool;
+
 pub fn level(theta: f64, cuts: Cuts) -> Level;
-pub fn update(now: Estimate, item: &Item, answer: &Answer) -> Result<Estimate, PlacementError>;   // keeping it up to date
+
+pub fn update(
+    now: Estimate,
+    item: &Item,
+    answer: &Answer,
+) -> Result<Estimate, PlacementError>;
 ```
 
 `Estimate`, `StopRule` and `Cuts` are `Copy`, so they are passed by value.
