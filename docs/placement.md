@@ -132,7 +132,7 @@ my-bank/
 
 `items.jsonl` is a JSON Lines (JSONL) file. Each line contains one
 complete JSON object describing one item. Items are not wrapped in a
-JSON array, and blank lines are not allowed.
+JSON array. Blank lines, including whitespace-only lines, are ignored.
 
 For example:
 
