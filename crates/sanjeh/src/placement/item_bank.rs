@@ -105,6 +105,10 @@ pub enum ItemBankValidationIssue {
     InvalidDiscrimination { item_id: String },
 
     MissingAudio { item_id: String, path: String },
+
+    SkillTaskMismatch { item_id: String },
+
+    ZeroWords { item_id: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,6 +166,23 @@ pub fn validate_items(items: &[Item]) -> ItemBankReport {
 
         // Count items by task.
         *report.task_counts.entry(item.task).or_insert(0) += 1;
+
+        let skill_matches_task = matches!(
+            (item.skill, item.task),
+            (None, Task::Vocabulary) | (Some(Skill::Ear), Task::Dictation) | (Some(Skill::Mouth), Task::Shadowing)
+        );
+
+        if !skill_matches_task {
+            report.issues.push(ItemBankValidationIssue::SkillTaskMismatch {
+                item_id: item.id.clone(),
+            });
+        }
+
+        if item.words == 0 {
+            report.issues.push(ItemBankValidationIssue::ZeroWords {
+                item_id: item.id.clone(),
+            });
+        }
 
         // Check for duplicate IDs.
         if !seen_ids.insert(item.id.as_str()) && reported_duplicate_ids.insert(item.id.as_str()) {
@@ -595,7 +616,7 @@ mod tests {
     #[test]
     fn validate_items_counts_skills_and_difficulty_levels() {
         let items = vec![
-            make_test_item("ear-a1", Some(Skill::Ear), Task::Shadowing, 1.5),
+            make_test_item("ear-a1", Some(Skill::Ear), Task::Dictation, 1.5),
             make_test_item("ear-b1", Some(Skill::Ear), Task::Dictation, 3.5),
             make_test_item("vocab-b1", None, Task::Vocabulary, 2.5),
             make_test_item("mouth-c1", Some(Skill::Mouth), Task::Shadowing, 5.5),
@@ -609,8 +630,8 @@ mod tests {
         assert_eq!(report.skill_counts[&Skill::Mouth], 1);
 
         assert_eq!(report.task_counts[&Task::Vocabulary], 1);
-        assert_eq!(report.task_counts[&Task::Dictation], 1);
-        assert_eq!(report.task_counts[&Task::Shadowing], 2);
+        assert_eq!(report.task_counts[&Task::Dictation], 2);
+        assert_eq!(report.task_counts[&Task::Shadowing], 1);
 
         assert_eq!(report.difficulty_counts[&Level::A1], 1);
         assert_eq!(report.difficulty_counts[&Level::A2], 1);
@@ -621,8 +642,43 @@ mod tests {
     }
 
     #[test]
+    fn validate_items_rejects_skill_task_mismatches() {
+        let items = vec![
+            make_test_item("ear-vocabulary", Some(Skill::Ear), Task::Vocabulary, 3.0),
+            make_test_item("mouth-vocabulary", Some(Skill::Mouth), Task::Vocabulary, 3.0),
+            make_test_item("ear-shadowing", Some(Skill::Ear), Task::Shadowing, 3.0),
+            make_test_item("mouth-dictation", Some(Skill::Mouth), Task::Dictation, 3.0),
+            make_test_item("no-skill-dictation", None, Task::Dictation, 3.0),
+            make_test_item("no-skill-shadowing", None, Task::Shadowing, 3.0),
+        ];
+
+        let report = validate_items(&items);
+
+        let mismatch_count = report
+            .issues
+            .iter()
+            .filter(|issue| matches!(issue, ItemBankValidationIssue::SkillTaskMismatch { .. }))
+            .count();
+
+        assert_eq!(mismatch_count, 6);
+    }
+
+    #[test]
+    fn validate_items_rejects_zero_words() {
+        let mut item = make_test_item("zero-words", Some(Skill::Ear), Task::Dictation, 3.0);
+
+        item.words = 0;
+
+        let report = validate_items(&[item]);
+
+        assert!(report.issues.contains(&ItemBankValidationIssue::ZeroWords {
+            item_id: "zero-words".to_string(),
+        }));
+    }
+
+    #[test]
     fn validate_items_reports_missing_required_fields() {
-        let mut missing_licence = make_test_item("item-1", Some(Skill::Ear), Task::Shadowing, 2.5);
+        let mut missing_licence = make_test_item("item-1", Some(Skill::Mouth), Task::Shadowing, 2.5);
         missing_licence.licence = "  ".to_string();
 
         let mut empty_content = make_test_item("item-2", Some(Skill::Mouth), Task::Shadowing, 3.5);
@@ -660,7 +716,7 @@ mod tests {
     #[test]
     fn validate_items_reports_invalid_difficulty() {
         let items = vec![
-            make_test_item("item-nan", Some(Skill::Ear), Task::Shadowing, f64::NAN),
+            make_test_item("item-nan", Some(Skill::Ear), Task::Dictation, f64::NAN),
             make_test_item("item-high", Some(Skill::Mouth), Task::Shadowing, 6.5),
             make_test_item("item-low", None, Task::Vocabulary, 0.5),
         ];
@@ -709,7 +765,7 @@ mod tests {
     #[test]
     fn validate_items_reports_duplicate_ids_only_once() {
         let items = vec![
-            make_test_item("item-1", Some(Skill::Ear), Task::Shadowing, 2.5),
+            make_test_item("item-1", Some(Skill::Ear), Task::Dictation, 2.5),
             make_test_item("item-1", Some(Skill::Mouth), Task::Shadowing, 3.5),
             make_test_item("item-1", None, Task::Vocabulary, 4.5),
         ];

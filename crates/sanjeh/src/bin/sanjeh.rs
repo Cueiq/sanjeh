@@ -159,6 +159,14 @@ fn check_placement_bank(path: &str) -> Result<(), String> {
                 ItemBankValidationIssue::MissingAudio { item_id, path } => {
                     format!("missing or unreadable audio for {item_id}: {path}")
                 }
+
+                ItemBankValidationIssue::SkillTaskMismatch { item_id } => {
+                    format!("{item_id}: skill does not match task")
+                }
+
+                ItemBankValidationIssue::ZeroWords { item_id } => {
+                    format!("{item_id}: words must be greater than zero")
+                }
             };
 
             println!("  [ERROR] {message}");
