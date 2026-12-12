@@ -1,9 +1,11 @@
 # Placement: a learner's level for listening and speaking
 
-*Status: design, 2026-10-15. The engine (`estimate`, `next_item`, `finished`
-and `level`) and the practice update (`update`) are built, in
-`crates/sanjeh/src/placement.rs`; the rest is not built yet. The issues that
-build it are listed [at the end](#the-work).*
+*Status: design, 2026-12-02. The engine (`estimate`, `next_item`,
+`finished` and `level`) and the practice update (`update`) are built,
+in `crates/sanjeh/src/placement.rs`. The item-bank data model,
+JSONL parser, validator and `placement check` command are also
+implemented. The remaining work is tracked in
+[The work](#the-work).*
 
 ## Goal
 
@@ -111,18 +113,204 @@ answer can't end it. All three numbers are parameters, set from simulation
 
 ## The item bank
 
-Items are data, like benchmarks: a folder with `items.jsonl` and a card.
+Placement items are stored as a bank: a directory containing an
+`items.jsonl` file, a `card.md` file describing the bank, and any
+referenced content files such as audio.
 
-```json
-{"id": "listen-cv-0412", "skill": "ear", "task": "dictation",
- "content": {"text": "Can I get a coffee, please?", "audio": "cv/0412.mp3"},
- "words": 6, "difficulty": 3.4, "discrimination": 1.0,
- "calibrated": false, "source": "Common Voice", "licence": "CC0"}
+A bank has this structure:
+
+```text
+my-bank/
+├── items.jsonl
+├── card.md
+└── cv/
+    ├── 0412.mp3
+    └── 0413.mp3
 ```
 
-`calibrated: false` means the difficulty is a starting estimate (from a
-measure), not yet from learners' answers. Only openly licensed content goes
-in a public bank.
+### Item format
+
+`items.jsonl` is a JSON Lines (JSONL) file. Each line contains one
+complete JSON object describing one item. Items are not wrapped in a
+JSON array. Blank lines, including whitespace-only lines, are ignored.
+
+For example:
+
+```jsonl
+{"id":"vocab-apple-001","task":"vocabulary","content":{"text":"apple","is_word":true},"words":1,"difficulty":1.5,"discrimination":1.0,"calibrated":false,"source":"Example word list","licence":"CC0"}
+{"id":"listen-cv-0412","skill":"ear","task":"dictation","content":{"text":"Can I get a coffee, please?","audio":"cv/0412.mp3"},"words":6,"difficulty":3.4,"discrimination":1.0,"calibrated":false,"source":"Common Voice","licence":"CC0"}
+{"id":"speak-001","skill":"mouth","task":"shadowing","content":{"text":"Hello there!"},"words":2,"difficulty":3.0,"discrimination":1.0,"calibrated":false,"source":"Original text","licence":"CC0"}
+```
+
+The fields are:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | A unique identifier for the item within the bank. |
+| `skill` | optional enum string | The skill being measured: `ear` or `mouth`. Omitted for vocabulary items. |
+| `task` | enum string | The task type: `vocabulary`, `dictation`, or `shadowing`. |
+| `content.text` | string | The text presented to the learner. |
+| `content.audio` | optional string | An audio file path relative to the bank directory. |
+| `content.is_word` | optional boolean | For `vocabulary` items, whether the text is a real English word. |
+| `words` | positive unsigned integer (`u32`) | The number of words on which the answer is scored. Must be greater than zero. |
+| `difficulty` | number (`f64`) | The item's difficulty on the scale A1 = 1 through C2 = 6. |
+| `discrimination` | number (`f64`) | The item's finite, positive discrimination parameter, *a*, in the two-parameter logistic model. |
+| `calibrated` | boolean | Whether the difficulty comes from learners' answers (`true`) or is a starting estimate (`false`). |
+| `source` | string | Where the item content came from. |
+| `licence` | string | The licence under which the content may be used. |
+
+All top-level item fields are required except `skill`, which is
+optional. The `content.text` field is required, while
+`content.audio` and `content.is_word` are optional in the data format.
+
+Unknown fields are rejected in both item objects and their
+nested `content` objects. Misspelled field names therefore
+produce JSON parsing errors instead of being silently ignored.
+
+A `vocabulary` item must specify `is_word`. Both `true` and `false`
+are valid values: made-up words are an intentional part of the vocabulary
+test. Vocabulary items do not belong to an individual skill, so the
+`skill` field is omitted.
+
+A `dictation` item must provide a non-empty audio reference.
+A `shadowing` item may have audio or may rely on its text alone.
+
+The checker enforces the following skill-task combinations:
+vocabulary items must omit `skill`, dictation items must use `ear`,
+and shadowing items must use `mouth`.
+
+Every item must have at least one scored word (`words` must be
+greater than zero).
+
+
+### Audio paths
+
+Audio paths must be relative to the bank directory. Absolute paths
+and paths containing parent-directory components (`..`) are rejected.
+
+For example, an item with:
+
+```json
+"audio": "cv/0412.mp3"
+```
+
+refers to:
+
+```text
+my-bank/cv/0412.mp3
+```
+
+The checker verifies that every non-empty audio reference points
+to a regular file that can be opened and from which at least one
+byte can be read.
+
+Missing or empty audio files are reported as `MissingAudio` issues.
+Directories, permission errors, and other file access or read
+failures are reported as `UnreadableAudio` issues.
+Invalid absolute or parent-directory paths are reported as
+`InvalidAudioPath` issues.
+
+Audio-related issues do not stop the bank check. The checker
+continues validating the remaining items and includes all found
+issues in its report.
+
+The checker does not verify that symbolic-link targets remain
+inside the bank directory.
+
+The checker does not decode or validate the actual audio format.
+Audio files are expected to contain valid audio in the format
+required by the application.
+
+### Difficulty scale
+
+Difficulty is a number on the same scale used by Sanjeh's other
+measures: A1 = 1 through C2 = 6.
+
+The levels are assigned to these bands:
+
+| Level | Difficulty |
+|---|---|
+| A1 | 1.0 up to, but not including, 2.0 |
+| A2 | 2.0 up to, but not including, 3.0 |
+| B1 | 3.0 up to, but not including, 4.0 |
+| B2 | 4.0 up to, but not including, 5.0 |
+| C1 | 5.0 up to, but not including, 6.0 |
+| C2 | 6.0 |
+
+An uncalibrated starting difficulty (`calibrated: false`) must
+be finite and within the range 1.0–6.0. A calibrated difficulty
+(`calibrated: true`) must be finite but is not restricted to
+this range, since calibration may place items beyond the CEFR
+endpoints.
+
+`calibrated: false` means the difficulty is a starting estimate,
+for example from another Sanjeh measure, rather than an estimate
+based on learners' answers. Once enough learners have answered
+the item, its difficulty and discrimination can be estimated from
+their answers and the item can be marked calibrated.
+
+### The bank card
+
+Every bank must contain a `card.md` file. It is the human-readable
+description of the bank and its contents.
+
+The checker requires the file to exist and be readable as UTF-8.
+The current format does not impose a machine-readable schema on
+the card's contents.
+
+Only openly licensed content goes in a public bank. The checker
+verifies that the `licence` field is not empty; it does not
+determine whether the stated licence actually grants the required
+rights.
+
+### Checking a bank
+
+Run the placement checker from the repository root:
+
+```bash
+cargo run -p sanjeh -- placement check path/to/my-bank
+```
+
+The checker reads `items.jsonl`, checks `card.md`, validates the
+items, checks referenced audio files, and prints counts by skill,
+task and difficulty band.
+
+It reports these problems:
+
+- Duplicate item identifiers.
+- Missing or empty licence fields.
+- Empty item text.
+- A missing `is_word` value on a `vocabulary` item.
+- A missing audio reference on a `dictation` item.
+- Missing or empty referenced audio files.
+- Non-finite difficulty values, or uncalibrated difficulty outside 1.0–6.0.
+- Non-finite or non-positive discrimination values.
+- A skill-task combination that does not match the placement design.
+- An item with zero scored words.
+- Absolute audio paths or paths containing `..`.
+- Audio references that point to directories or unreadable files.
+- A missing `card.md` file.
+
+If `items.jsonl` is missing or cannot be read, the check stops with
+a path-specific error. Invalid JSON lines also stop parsing and
+report the line number.
+
+A missing `card.md` is reported as an issue. If the file exists
+but cannot be read as UTF-8, the check stops with a path-specific
+error.
+
+A bank is reported as `VALID` when all checks pass. Otherwise,
+the checker prints the issues it found and exits unsuccessfully.
+
+All top-level fields are required during JSON parsing, except
+`content.audio` and `content.is_word`, which are optional.
+
+The `source` and `licence` fields must be present as strings.
+The validator additionally rejects an empty or whitespace-only
+`licence`, but does not check whether `source` is empty or accurate.
+
+The checker does not verify whether the stated licence actually
+grants the required rights.
 
 ## Calibration
 
@@ -165,15 +353,65 @@ placement only starts this; practice does most of the work.
 ## Interface
 
 ```rust
-pub struct Item { pub id: String, pub skill: Skill, pub task: Task, pub difficulty: f64, pub discrimination: f64, pub words: u32 }
-pub struct Answer { pub item: String, pub right: u32, pub of: u32 }   // words right of words asked
-pub struct Estimate { pub theta: f64, pub se: f64 }
+pub enum Task {
+    Vocabulary,
+    Dictation,
+    Shadowing,
+}
 
-pub fn estimate(answers: &[Answer], bank: &Bank, prior: Prior) -> Result<Estimate, PlacementError>;
-pub fn next_item<'a>(bank: &'a Bank, now: Estimate, taken: &[String], part: Task, seed: u64) -> Option<&'a Item>;
+pub struct ItemContent {
+    pub text: String,
+    pub audio: Option<String>,
+    pub is_word: Option<bool>,
+}
+
+pub struct Item {
+    pub id: String,
+    pub skill: Option<Skill>,
+    pub task: Task,
+    pub content: ItemContent,
+    pub difficulty: f64,
+    pub discrimination: f64,
+    pub words: u32,
+    pub calibrated: bool,
+    pub source: String,
+    pub licence: String,
+}
+
+pub struct Answer {
+    pub item: String,
+    pub right: u32,
+    pub of: u32,
+}
+
+pub struct Estimate {
+    pub theta: f64,
+    pub se: f64,
+}
+
+pub fn estimate(
+    answers: &[Answer],
+    bank: &Bank,
+    prior: Prior,
+) -> Result<Estimate, PlacementError>;
+
+pub fn next_item<'a>(
+    bank: &'a Bank,
+    now: Estimate,
+    taken: &[String],
+    part: Task,
+    seed: u64,
+) -> Option<&'a Item>;
+
 pub fn finished(now: Estimate, asked: usize, rule: StopRule) -> bool;
+
 pub fn level(theta: f64, cuts: Cuts) -> Level;
-pub fn update(now: Estimate, item: &Item, answer: &Answer) -> Result<Estimate, PlacementError>;   // keeping it up to date
+
+pub fn update(
+    now: Estimate,
+    item: &Item,
+    answer: &Answer,
+) -> Result<Estimate, PlacementError>;
 ```
 
 `Estimate`, `StopRule` and `Cuts` are `Copy`, so they are passed by value.
